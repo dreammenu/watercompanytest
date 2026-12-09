@@ -135,6 +135,7 @@ jobs:
                       content = "".join(code_lines)
 
                       if not content.strip():
+                        if Path(current_filename).name != "__init__.py":
                           sys.exit(
                               f"ERROR: Empty source file: "
                               f"{current_filename}"
