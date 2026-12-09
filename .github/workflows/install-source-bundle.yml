@@ -55,4 +55,4 @@ jobs:
                       current = None
                       content = []
                   else:
-                      content.append(line
+                      content.append(line)
