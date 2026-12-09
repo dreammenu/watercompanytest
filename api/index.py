@@ -1,74 +1,87 @@
 """
-South Weald Water
+SOUTH WEALD WATER
 Virtual Water Company Asset Management Sandbox
 
-Version: 0.3.0
+Version 0.5.2
 
-A simulated integrated water and wastewater company
-operating across Kent and Sussex.
+Integrated asset deterioration, intervention modelling,
+portfolio optimisation, financial modelling and governance.
 
-Designed for deployment using FastAPI on Vercel.
-
-All asset data is synthetic and intended for
-educational and experimental use.
+All company and asset data is synthetic.
+All engineering and financial models are illustrative.
 """
 
 from datetime import datetime, timezone
+from typing import Optional, List, Literal
 import random
-from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
 
 # ============================================================
-# FASTAPI APPLICATION
+# APPLICATION
 # ============================================================
-
-# IMPORTANT:
-# Vercel requires a top-level application named "app".
 
 app = FastAPI(
     title="South Weald Water Asset Management Sandbox",
-    description=(
-        "Virtual water and wastewater company for "
-        "asset management experimentation"
-    ),
-    version="0.3.0"
+    version="0.5.2",
+    description="Integrated virtual water company simulation"
 )
-
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["*"]
 )
 
 
 # ============================================================
-# COMPANY INFORMATION
+# COMPANY CONFIGURATION
 # ============================================================
+
+BASE_YEAR = 2026
 
 COMPANY = {
     "name": "South Weald Water",
     "region": "Kent and Sussex",
     "country": "United Kingdom",
     "company_type": "Integrated Water and Wastewater",
+    "version": "0.5.2",
+    "base_year": BASE_YEAR,
     "simulation": True,
-    "version": "0.3.0",
-    "data_source": "synthetic",
-    "frameworks": [
-        "ISO 55000",
-        "IAM Asset Management Anatomy",
-        "GFMAM Asset Management Landscape"
-    ]
+    "data_source": "synthetic"
 }
 
 
 # ============================================================
-# GEOGRAPHIC LOCATIONS
+# UTILITIES
+# ============================================================
+
+def clamp(value, minimum, maximum):
+    return max(minimum, min(maximum, value))
+
+
+def rounded(value, places=3):
+    return round(float(value), places)
+
+
+def get_asset_or_404(asset_id):
+    asset = ASSET_LOOKUP.get(asset_id)
+
+    if asset is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Asset not found: {asset_id}"
+        )
+
+    return asset
+
+
+# ============================================================
+# GEOGRAPHY
 # ============================================================
 
 LOCATIONS = [
@@ -83,11 +96,6 @@ LOCATIONS = [
     ("Lewes", 50.873, 0.009),
     ("Crawley", 51.109, -0.187)
 ]
-
-
-# ============================================================
-# ASSET TYPES
-# ============================================================
 
 ASSET_TYPES = [
     "Water Treatment Works",
@@ -106,34 +114,32 @@ ASSET_TYPES = [
 def generate_assets():
 
     rng = random.Random(55000)
+    result = []
 
-    assets = []
+    for index in range(141):
 
-    for i in range(141):
+        town, latitude, longitude = (
+            LOCATIONS[index % len(LOCATIONS)]
+        )
 
-        location = LOCATIONS[i % len(LOCATIONS)]
-
-        asset_type = ASSET_TYPES[i % len(ASSET_TYPES)]
+        asset_type = (
+            ASSET_TYPES[index % len(ASSET_TYPES)]
+        )
 
         age = rng.randint(1, 75)
 
-        # Illustrative condition scale:
-        # 1 = Good
-        # 5 = Very Poor
-
-        condition = max(
+        condition = clamp(
+            round(1 + age / 20),
             1,
-            min(5, round(1 + age / 20))
+            5
         )
 
         criticality = rng.randint(1, 5)
 
-        # Illustrative failure probability.
-        # Not calibrated to actual asset failure data.
-
-        failure_probability = min(
-            0.95,
-            0.005 * age * condition
+        probability = clamp(
+            0.005 * age * condition,
+            0.001,
+            0.95
         )
 
         replacement_cost = rng.randint(
@@ -141,74 +147,253 @@ def generate_assets():
             15000000
         )
 
-        risk_score = round(
-            failure_probability * criticality,
-            3
+        replacement_cost_m = (
+            replacement_cost / 1000000
         )
 
-        asset = {
-            "id": f"SWW-{i + 1:04d}",
-            "name": (
-                f"{location[0]} "
-                f"{asset_type} "
-                f"{i + 1}"
-            ),
+        consequence_m = (
+            replacement_cost_m * criticality / 5
+        )
+
+        risk_cost_m = probability * consequence_m
+        risk_score = probability * criticality
+
+        if risk_score >= 1.5:
+            status = "critical"
+        elif risk_score >= 0.6:
+            status = "warning"
+        else:
+            status = "good"
+
+        asset_lat = latitude + rng.uniform(
+            -0.04, 0.04
+        )
+
+        asset_lon = longitude + rng.uniform(
+            -0.04, 0.04
+        )
+
+        result.append({
+            "id": f"SWW-{index + 1:04d}",
+            "name": f"{town} {asset_type} {index + 1}",
             "type": asset_type,
-            "location": location[0],
-            "latitude": round(
-                location[1] + rng.uniform(-0.04, 0.04),
-                6
-            ),
-            "longitude": round(
-                location[2] + rng.uniform(-0.04, 0.04),
-                6
-            ),
+            "asset_type_label": asset_type,
+            "location": town,
+            "latitude": rounded(asset_lat, 6),
+            "longitude": rounded(asset_lon, 6),
+            "geometry": {
+                "type": "Point",
+                "coordinates": [
+                    rounded(asset_lon, 6),
+                    rounded(asset_lat, 6)
+                ]
+            },
             "age": age,
+            "age_years": age,
             "condition": condition,
+            "condition_score": condition,
             "criticality": criticality,
-            "failure_probability": round(
-                failure_probability,
-                3
+            "failure_probability": rounded(
+                probability, 4
+            ),
+            "probability_of_failure": rounded(
+                probability, 4
             ),
             "replacement_cost": replacement_cost,
-            "risk_score": risk_score,
+            "replacement_cost_m": rounded(
+                replacement_cost_m, 3
+            ),
+            "consequence_cost_m": rounded(
+                consequence_m, 3
+            ),
+            "risk_cost_m": rounded(
+                risk_cost_m, 4
+            ),
+            "risk_score": rounded(
+                risk_score, 4
+            ),
+            "status": status,
             "data_source": "simulated"
-        }
+        })
 
-        assets.append(asset)
-
-    return assets
+    return result
 
 
 ASSETS = generate_assets()
 
+ASSET_LOOKUP = {
+    asset["id"]: asset
+    for asset in ASSETS
+}
+
 
 # ============================================================
-# ROOT ENDPOINT
+# DETERIORATION MODEL
 # ============================================================
 
-@app.get("/")
-def home():
+def predict_asset(asset, years):
+
+    years = max(0, int(years))
+
+    future_age = asset["age_years"] + years
+
+    deterioration_rate = 0.035
+
+    future_condition = clamp(
+        asset["condition_score"]
+        + years * deterioration_rate,
+        1,
+        5
+    )
+
+    age_factor = 1 + years * 0.025
+
+    condition_factor = (
+        future_condition
+        / max(asset["condition_score"], 1)
+    )
+
+    future_probability = clamp(
+        asset["probability_of_failure"]
+        * age_factor
+        * condition_factor,
+        0,
+        0.95
+    )
+
+    future_risk_m = (
+        future_probability
+        * asset["consequence_cost_m"]
+    )
 
     return {
-        "company": COMPANY["name"],
-        "platform": "Virtual Water Company",
-        "version": COMPANY["version"],
-        "status": "running",
-        "asset_count": len(ASSETS)
+        "asset_id": asset["id"],
+        "years": years,
+        "future_age": future_age,
+        "future_condition": rounded(
+            future_condition, 2
+        ),
+        "future_failure_probability": rounded(
+            future_probability, 4
+        ),
+        "future_risk_m": rounded(
+            future_risk_m, 4
+        )
     }
 
 
 # ============================================================
-# HEALTH CHECK
+# INTERVENTION ASSUMPTIONS
 # ============================================================
+
+INTERVENTIONS = {
+    "do_nothing": {
+        "cost_factor": 0.0,
+        "failure_multiplier": 1.0
+    },
+    "inspect": {
+        "cost_factor": 0.005,
+        "failure_multiplier": 1.0
+    },
+    "maintain": {
+        "cost_factor": 0.03,
+        "failure_multiplier": 0.80
+    },
+    "refurbish": {
+        "cost_factor": 0.25,
+        "failure_multiplier": 0.45
+    },
+    "replace": {
+        "cost_factor": 1.0,
+        "failure_multiplier": 0.10
+    }
+}
+
+
+def evaluate_intervention(asset, action, years=10):
+
+    if action not in INTERVENTIONS:
+        raise ValueError(
+            f"Unsupported intervention: {action}"
+        )
+
+    baseline = predict_asset(asset, years)
+    strategy = INTERVENTIONS[action]
+
+    cost_m = (
+        asset["replacement_cost_m"]
+        * strategy["cost_factor"]
+    )
+
+    intervention_probability = (
+        baseline["future_failure_probability"]
+        * strategy["failure_multiplier"]
+    )
+
+    intervention_risk_m = (
+        intervention_probability
+        * asset["consequence_cost_m"]
+    )
+
+    baseline_risk_m = baseline["future_risk_m"]
+
+    risk_reduction_m = max(
+        0,
+        baseline_risk_m - intervention_risk_m
+    )
+
+    benefit_cost_proxy = (
+        risk_reduction_m / cost_m
+        if cost_m > 0
+        else 0
+    )
+
+    return {
+        "asset_id": asset["id"],
+        "asset_name": asset["name"],
+        "action": action,
+        "horizon_years": years,
+        "intervention_cost_m": rounded(
+            cost_m, 4
+        ),
+        "baseline_future_risk_m": rounded(
+            baseline_risk_m, 4
+        ),
+        "intervention_future_risk_m": rounded(
+            intervention_risk_m, 4
+        ),
+        "annual_risk_reduction_m": rounded(
+            risk_reduction_m, 4
+        ),
+        "benefit_cost_proxy": rounded(
+            benefit_cost_proxy, 4
+        ),
+        "future_failure_probability": rounded(
+            intervention_probability, 4
+        ),
+        "model": "illustrative deterministic"
+    }
+
+
+# ============================================================
+# HEALTH AND COMPANY
+# ============================================================
+
+@app.get("/")
+def home():
+    return {
+        "company": COMPANY["name"],
+        "version": COMPANY["version"],
+        "status": "running",
+        "assets": len(ASSETS)
+    }
+
 
 @app.get("/api/health")
 def health():
-
     return {
         "status": "healthy",
-        "application": "South Weald Water",
+        "application": COMPANY["name"],
         "version": COMPANY["version"],
         "assets_loaded": len(ASSETS),
         "timestamp": datetime.now(
@@ -217,13 +402,8 @@ def health():
     }
 
 
-# ============================================================
-# COMPANY DETAILS
-# ============================================================
-
 @app.get("/api/company")
 def company():
-
     return {
         **COMPANY,
         "asset_count": len(ASSETS)
@@ -231,7 +411,7 @@ def company():
 
 
 # ============================================================
-# ASSET REGISTER
+# ASSET ENDPOINTS
 # ============================================================
 
 @app.get("/api/assets")
@@ -240,107 +420,788 @@ def get_assets(
     location: Optional[str] = None
 ):
 
-    filtered = ASSETS
+    result = ASSETS
 
     if asset_type:
-        filtered = [
-            asset for asset in filtered
-            if asset["type"].lower() == asset_type.lower()
+        result = [
+            asset for asset in result
+            if asset["type"].lower()
+            == asset_type.lower()
         ]
 
     if location:
-        filtered = [
-            asset for asset in filtered
-            if asset["location"].lower() == location.lower()
+        result = [
+            asset for asset in result
+            if asset["location"].lower()
+            == location.lower()
         ]
 
     return {
-        "company": COMPANY["name"],
-        "total": len(filtered),
-        "assets": filtered,
+        "total": len(result),
+        "assets": result,
+        "items": result,
         "data_source": "simulated"
     }
 
 
-# ============================================================
-# INDIVIDUAL ASSET
-# ============================================================
-
 @app.get("/api/assets/{asset_id}")
 def get_asset(asset_id: str):
+    return get_asset_or_404(asset_id)
 
-    for asset in ASSETS:
 
-        if asset["id"] == asset_id:
-            return asset
+@app.get("/api/assets/{asset_id}/forecast")
+def asset_forecast(
+    asset_id: str,
+    years: int = Query(25, ge=1, le=50)
+):
 
-    raise HTTPException(
-        status_code=404,
-        detail="Asset not found"
-    )
+    asset = get_asset_or_404(asset_id)
+
+    forecast = [
+        predict_asset(asset, year)
+        for year in range(years + 1)
+    ]
+
+    return {
+        "asset": asset,
+        "forecast": forecast,
+        "model": "illustrative deterioration"
+    }
+
+
+@app.get("/api/assets/{asset_id}/interventions")
+def asset_interventions(
+    asset_id: str,
+    years: int = Query(10, ge=1, le=50)
+):
+
+    asset = get_asset_or_404(asset_id)
+
+    comparisons = [
+        evaluate_intervention(
+            asset,
+            action,
+            years
+        )
+        for action in INTERVENTIONS
+    ]
+
+    return {
+        "asset": asset,
+        "horizon_years": years,
+        "interventions": comparisons
+    }
 
 
 # ============================================================
-# PORTFOLIO PERFORMANCE
+# PORTFOLIO SUMMARY
 # ============================================================
 
 @app.get("/api/portfolio")
-def portfolio():
+def portfolio_summary():
 
     total_value = sum(
         asset["replacement_cost"]
         for asset in ASSETS
     )
 
+    total_risk_m = sum(
+        asset["risk_cost_m"]
+        for asset in ASSETS
+    )
+
     high_risk = sum(
-        1 for asset in ASSETS
-        if asset["risk_score"] >= 1.5
+        asset["risk_score"] >= 1.5
+        for asset in ASSETS
     )
 
     medium_risk = sum(
-        1 for asset in ASSETS
-        if 0.6 <= asset["risk_score"] < 1.5
-    )
-
-    low_risk = sum(
-        1 for asset in ASSETS
-        if asset["risk_score"] < 0.6
-    )
-
-    average_condition = sum(
-        asset["condition"]
-        for asset in ASSETS
-    ) / len(ASSETS)
-
-    average_age = sum(
-        asset["age"]
-        for asset in ASSETS
-    ) / len(ASSETS)
-
-    total_risk = sum(
-        asset["risk_score"]
+        0.6 <= asset["risk_score"] < 1.5
         for asset in ASSETS
     )
 
     return {
         "total_assets": len(ASSETS),
         "replacement_value": total_value,
+        "total_portfolio_risk_m": rounded(
+            total_risk_m
+        ),
         "high_risk_assets": high_risk,
         "medium_risk_assets": medium_risk,
-        "low_risk_assets": low_risk,
-        "average_condition": round(
-            average_condition,
+        "low_risk_assets": (
+            len(ASSETS) - high_risk - medium_risk
+        ),
+        "average_condition": rounded(
+            sum(
+                asset["condition_score"]
+                for asset in ASSETS
+            ) / len(ASSETS),
             2
         ),
-        "average_age": round(
-            average_age,
+        "average_age": rounded(
+            sum(
+                asset["age_years"]
+                for asset in ASSETS
+            ) / len(ASSETS),
             1
+        )
+    }
+
+
+# ============================================================
+# PORTFOLIO OPTIMISATION
+# ============================================================
+
+@app.get("/api/optimise")
+def optimise(
+    budget_m: float = Query(
+        25, ge=0, le=10000
+    ),
+    years: int = Query(
+        10, ge=1, le=50
+    )
+):
+
+    candidates = []
+
+    for asset in ASSETS:
+
+        for action in [
+            "maintain",
+            "refurbish",
+            "replace"
+        ]:
+
+            result = evaluate_intervention(
+                asset,
+                action,
+                years
+            )
+
+            cost = result["intervention_cost_m"]
+            benefit = result["annual_risk_reduction_m"]
+
+            if cost > 0:
+                result["priority_score"] = (
+                    benefit / cost
+                )
+
+                candidates.append(result)
+
+    candidates.sort(
+        key=lambda item: item["priority_score"],
+        reverse=True
+    )
+
+    selected = []
+    selected_assets = set()
+
+    spent = 0.0
+    benefit = 0.0
+
+    for candidate in candidates:
+
+        asset_id = candidate["asset_id"]
+
+        if asset_id in selected_assets:
+            continue
+
+        cost = candidate["intervention_cost_m"]
+
+        if spent + cost <= budget_m + 1e-9:
+
+            selected.append(candidate)
+            selected_assets.add(asset_id)
+
+            spent += cost
+
+            benefit += candidate[
+                "annual_risk_reduction_m"
+            ]
+
+    return {
+        "budget_m": budget_m,
+        "horizon_years": years,
+        "selected_interventions": selected,
+        "intervention_count": len(selected),
+        "total_capex_m": rounded(spent),
+        "annual_risk_reduction_m": rounded(
+            benefit
         ),
-        "total_portfolio_risk": round(
-            total_risk,
+        "remaining_budget_m": rounded(
+            budget_m - spent
+        ),
+        "method": "greedy risk-benefit heuristic",
+        "optimality_guaranteed": False,
+        "data_source": "simulated"
+    }
+
+
+# ============================================================
+# LEGACY INVESTMENT SIMULATION
+# ============================================================
+
+@app.get("/api/simulate")
+def simulate(
+    years: int = Query(10, ge=1, le=50),
+    investment: float = Query(
+        10000000, ge=0, le=1e12
+    )
+):
+
+    baseline_risk = sum(
+        asset["risk_score"]
+        for asset in ASSETS
+    )
+
+    deterioration = 1 + years * 0.025
+
+    investment_effect = min(
+        0.8,
+        investment / 100000000
+    )
+
+    future_risk = (
+        baseline_risk
+        * deterioration
+        * (1 - investment_effect)
+    )
+
+    return {
+        "simulation_years": years,
+        "investment": investment,
+        "baseline_risk": rounded(
+            baseline_risk, 2
+        ),
+        "future_risk": rounded(
+            future_risk, 2
+        ),
+        "risk_change": rounded(
+            future_risk - baseline_risk,
             2
+        ),
+        "risk_reduction_percent": rounded(
+            (
+                (baseline_risk - future_risk)
+                / baseline_risk * 100
+            ) if baseline_risk else 0,
+            2
+        ),
+        "model": "illustrative deterministic"
+    }
+
+
+# ============================================================
+# FINANCIAL MODEL
+# ============================================================
+
+FINANCE = {
+    "currency": "GBP",
+    "annual_revenue": 85000000,
+    "annual_opex": 45000000,
+    "annual_capex": 25000000,
+    "annual_debt_service": 8000000,
+    "regulatory_capex_allowance_m": 25.0,
+    "opening_debt_m": 180.0,
+    "interest_rate_pct": 4.5
+}
+
+
+@app.get("/api/finance")
+def finance():
+
+    operating_surplus = (
+        FINANCE["annual_revenue"]
+        - FINANCE["annual_opex"]
+    )
+
+    return {
+        **FINANCE,
+        "operating_surplus": operating_surplus,
+        "cash_after_capex_and_debt": (
+            operating_surplus
+            - FINANCE["annual_capex"]
+            - FINANCE["annual_debt_service"]
         ),
         "data_source": "simulated"
+    }
+
+
+@app.get("/api/finance/baseline")
+def finance_baseline():
+
+    return {
+        "revenue_m": 85.0,
+        "opex_m": 45.0,
+        "capex_m": 25.0,
+        "regulatory_capex_allowance_m": 25.0,
+        "opening_debt_m": 180.0,
+        "interest_rate_pct": 4.5,
+        "data_source": "simulated"
+    }
+
+
+# ============================================================
+# CUSTOMER MODEL
+# ============================================================
+
+CUSTOMERS = {
+    "population": 650000,
+    "households": 280000,
+    "per_capita_consumption_lpd": 145,
+    "average_bill_gbp": 520,
+    "water_poverty_pct": 12.0,
+    "annual_population_growth_pct": 0.65,
+    "data_source": "simulated"
+}
+
+
+@app.get("/api/customers/baseline")
+def customer_baseline():
+    return CUSTOMERS
+
+
+# ============================================================
+# ENVIRONMENTAL DATA
+# ============================================================
+
+@app.get("/api/environment/stations")
+def environment_stations():
+
+    return {
+        "live": False,
+        "count": 0,
+        "items": [],
+        "warning": (
+            "Environment Agency API integration "
+            "is not yet active."
+        ),
+        "data_source": "not_connected"
+    }
+
+
+# ============================================================
+# GOVERNANCE
+# ============================================================
+
+@app.get("/api/governance/requirements")
+def governance_requirements():
+
+    return {
+        "items": [
+            {
+                "id": "AM-001",
+                "area": "Strategic Alignment",
+                "basis": "ISO 55000",
+                "requirement": (
+                    "Connect organisational objectives "
+                    "to asset management decisions."
+                ),
+                "status": "planned"
+            },
+            {
+                "id": "AM-002",
+                "area": "Lifecycle Management",
+                "basis": "IAM Guidance",
+                "requirement": (
+                    "Evaluate lifecycle cost, "
+                    "risk and performance."
+                ),
+                "status": "planned"
+            },
+            {
+                "id": "AM-003",
+                "area": "Asset Information",
+                "basis": "GFMAM Landscape",
+                "requirement": (
+                    "Establish information ownership, "
+                    "quality and traceability."
+                ),
+                "status": "planned"
+            }
+        ]
+    }
+
+
+@app.get("/api/governance/data-dictionary")
+def data_dictionary():
+
+    return {
+        "items": [
+            {
+                "entity": "Asset",
+                "field": "condition_score",
+                "definition": (
+                    "Synthetic asset condition score "
+                    "from 1 to 5."
+                ),
+                "owner": "Asset Management",
+                "quality_rule": "Value between 1 and 5",
+                "refresh": "Simulation"
+            },
+            {
+                "entity": "Asset",
+                "field": "probability_of_failure",
+                "definition": (
+                    "Illustrative annual failure "
+                    "probability."
+                ),
+                "owner": "Asset Management",
+                "quality_rule": "Value between 0 and 1",
+                "refresh": "Simulation"
+            },
+            {
+                "entity": "Asset",
+                "field": "risk_cost_m",
+                "definition": (
+                    "Illustrative monetised "
+                    "annual risk exposure in GBP millions."
+                ),
+                "owner": "Asset Management",
+                "quality_rule": "Non-negative",
+                "refresh": "Calculated"
+            }
+        ]
+    }
+
+
+@app.get("/api/governance/regulatory-register")
+def regulatory_register():
+
+    return {
+        "items": [
+            {
+                "topic": "Economic Regulation",
+                "body": (
+                    "Ofwat price controls, "
+                    "performance commitments and "
+                    "investment planning."
+                ),
+                "verification": (
+                    "Current requirements and "
+                    "applicability require verification."
+                )
+            },
+            {
+                "topic": "Drinking Water",
+                "body": (
+                    "Drinking water quality "
+                    "and supply obligations."
+                ),
+                "verification": (
+                    "Verify against applicable "
+                    "legislation and DWI guidance."
+                )
+            },
+            {
+                "topic": "Environmental Protection",
+                "body": (
+                    "Abstraction, discharges "
+                    "and environmental protection."
+                ),
+                "verification": (
+                    "Verify against applicable "
+                    "Environment Agency requirements."
+                )
+            }
+        ]
+    }
+
+
+# ============================================================
+# SCENARIO REQUEST MODELS
+# ============================================================
+
+class InterventionRequest(BaseModel):
+
+    asset_id: str
+
+    action: Literal[
+        "inspect",
+        "maintain",
+        "refurbish",
+        "replace"
+    ]
+
+    year: int = Field(
+        default=1,
+        ge=1,
+        le=50
+    )
+
+
+class ScenarioRequest(BaseModel):
+
+    name: str = "Investment Scenario"
+
+    horizon_years: int = Field(
+        default=10,
+        ge=1,
+        le=50
+    )
+
+    annual_capex_budget_m: float = Field(
+        default=25,
+        ge=0,
+        le=10000
+    )
+
+    population_growth_pct: float = Field(
+        default=0.65,
+        ge=-5,
+        le=10
+    )
+
+    climate_demand_uplift_pct: float = Field(
+        default=0,
+        ge=-50,
+        le=100
+    )
+
+    efficiency_reduction_pct: float = Field(
+        default=0,
+        ge=0,
+        le=100
+    )
+
+    tariff_change_pct: float = Field(
+        default=0,
+        ge=-100,
+        le=100
+    )
+
+    interventions: List[
+        InterventionRequest
+    ] = Field(default_factory=list)
+
+
+# ============================================================
+# INTEGRATED SCENARIO EVALUATION
+# ============================================================
+
+@app.post("/api/scenarios/evaluate")
+def evaluate_scenario(request: ScenarioRequest):
+
+    horizon = request.horizon_years
+
+    total_capex_m = 0.0
+    annual_risk_reduction_m = 0.0
+
+    results = []
+    selected_assets = set()
+
+    for intervention in request.interventions:
+
+        asset = get_asset_or_404(
+            intervention.asset_id
+        )
+
+        if asset["id"] in selected_assets:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Duplicate intervention for "
+                    + asset["id"]
+                )
+            )
+
+        selected_assets.add(asset["id"])
+
+        if intervention.year > horizon:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Intervention year exceeds "
+                    "scenario horizon"
+                )
+            )
+
+        remaining_years = (
+            horizon - intervention.year + 1
+        )
+
+        result = evaluate_intervention(
+            asset,
+            intervention.action,
+            remaining_years
+        )
+
+        result["year"] = intervention.year
+
+        total_capex_m += (
+            result["intervention_cost_m"]
+        )
+
+        annual_risk_reduction_m += (
+            result["annual_risk_reduction_m"]
+        )
+
+        results.append(result)
+
+    total_budget_m = (
+        request.annual_capex_budget_m
+        * horizon
+    )
+
+    # Illustrative demand projection.
+
+    population_factor = (
+        1 + request.population_growth_pct / 100
+    ) ** horizon
+
+    climate_factor = (
+        1 + request.climate_demand_uplift_pct / 100
+    )
+
+    efficiency_factor = (
+        1 - request.efficiency_reduction_pct / 100
+    )
+
+    demand_factor = (
+        population_factor
+        * climate_factor
+        * efficiency_factor
+    )
+
+    demand_change_pct = (
+        demand_factor - 1
+    ) * 100
+
+    # Customer affordability proxy.
+
+    future_bill = (
+        CUSTOMERS["average_bill_gbp"]
+        * (1 + request.tariff_change_pct / 100)
+    )
+
+    assumed_household_income = 35000
+
+    bill_to_income_pct = (
+        future_bill
+        / assumed_household_income
+        * 100
+    )
+
+    # Simplified discounted benefit proxy.
+
+    discount_rate = 0.035
+
+    annuity_factor = sum(
+        1 / ((1 + discount_rate) ** year)
+        for year in range(1, horizon + 1)
+    )
+
+    npv_benefit_m = (
+        annual_risk_reduction_m
+        * annuity_factor
+    )
+
+    npv_net_value_m = (
+        npv_benefit_m
+        - total_capex_m
+    )
+
+    # Simplified financial projection.
+
+    debt_m = FINANCE["opening_debt_m"]
+
+    finance_forecast = []
+
+    for year in range(1, horizon + 1):
+
+        annual_capex = (
+            request.annual_capex_budget_m
+        )
+
+        annual_revenue = (
+            85.0
+            * (1 + request.tariff_change_pct / 100)
+        )
+
+        annual_opex = (
+            45.0
+            * (1 + 0.02 * year)
+        )
+
+        annual_cash = (
+            annual_revenue
+            - annual_opex
+            - annual_capex
+        )
+
+        debt_m = max(
+            0,
+            debt_m - annual_cash
+        )
+
+        finance_forecast.append({
+            "year": BASE_YEAR + year,
+            "revenue_m": rounded(
+                annual_revenue, 2
+            ),
+            "opex_m": rounded(
+                annual_opex, 2
+            ),
+            "capex_m": rounded(
+                annual_capex, 2
+            ),
+            "closing_debt_m": rounded(
+                debt_m, 2
+            )
+        })
+
+    assumed_equity_m = 500
+
+    end_gearing_pct = (
+        debt_m
+        / (debt_m + assumed_equity_m)
+        * 100
+    )
+
+    return {
+        "scenario_name": request.name,
+        "summary": {
+            "total_capex_m": rounded(
+                total_capex_m
+            ),
+            "annual_risk_reduction_m": rounded(
+                annual_risk_reduction_m
+            ),
+            "npv_net_value_m": rounded(
+                npv_net_value_m
+            ),
+            "end_gearing_pct": rounded(
+                end_gearing_pct, 2
+            ),
+            "end_bill_to_income_pct": rounded(
+                bill_to_income_pct, 2
+            ),
+            "end_demand_change_pct": rounded(
+                demand_change_pct, 2
+            ),
+            "budget_available_m": rounded(
+                total_budget_m
+            ),
+            "budget_exceeded": (
+                total_capex_m > total_budget_m
+            )
+        },
+        "interventions": results,
+        "finance_forecast": finance_forecast,
+        "data_source": "simulated",
+        "model": (
+            "Illustrative integrated asset "
+            "and financial scenario"
+        ),
+        "limitations": [
+            "Risk reduction is an illustrative proxy.",
+            "Deterioration curves are not calibrated.",
+            "Intervention timing is simplified.",
+            "Debt modelling is illustrative.",
+            "Customer demand is not hydraulically modelled.",
+            "Financeability is not assessed.",
+            "Regulatory allowances are synthetic."
+        ]
     }
 
 
@@ -353,164 +1214,17 @@ def scenarios():
 
     return {
         "available_scenarios": [
-            "Drought",
-            "Asset Failure",
-            "Population Growth",
+            "Asset Deterioration",
+            "Maintenance Strategy",
+            "Asset Replacement",
             "Investment Optimisation",
-            "Climate Change"
+            "Population Growth",
+            "Climate Demand"
         ],
-        "status": "catalogue available",
-        "simulation_endpoint": "/api/simulate",
-        "note": (
-            "The simulation endpoint currently implements "
-            "an illustrative investment and deterioration "
-            "model, not all catalogue scenarios."
-        )
-    }
-
-
-# ============================================================
-# INVESTMENT SIMULATION
-# ============================================================
-
-@app.get("/api/simulate")
-def simulate(
-    years: int = Query(
-        default=10,
-        ge=1,
-        le=50
-    ),
-    investment: float = Query(
-        default=10000000,
-        ge=0,
-        le=1000000000000
-    )
-):
-
-    baseline_risk = sum(
-        asset["risk_score"]
-        for asset in ASSETS
-    )
-
-    # Illustrative deterioration factor
-
-    deterioration_factor = (
-        1 + years * 0.025
-    )
-
-    # Illustrative investment benefit
-    # Maximum assumed reduction = 80%
-
-    investment_effect = min(
-        0.8,
-        investment / 100000000
-    )
-
-    future_risk = (
-        baseline_risk
-        * deterioration_factor
-        * (1 - investment_effect)
-    )
-
-    risk_change = (
-        future_risk - baseline_risk
-    )
-
-    risk_reduction_percent = (
-        (baseline_risk - future_risk)
-        / baseline_risk
-        * 100
-        if baseline_risk > 0
-        else 0
-    )
-
-    return {
-        "simulation_years": years,
-        "investment": investment,
-        "baseline_risk": round(
-            baseline_risk,
-            2
+        "evaluation_endpoint": (
+            "/api/scenarios/evaluate"
         ),
-        "future_risk": round(
-            future_risk,
-            2
-        ),
-        "risk_change": round(
-            risk_change,
-            2
-        ),
-        "risk_reduction_percent": round(
-            risk_reduction_percent,
-            2
-        ),
-        "deterioration_factor": round(
-            deterioration_factor,
-            3
-        ),
-        "investment_effect": round(
-            investment_effect,
-            3
-        ),
-        "model": (
-            "Illustrative deterministic "
-            "investment and deterioration model"
-        ),
-        "data_source": "simulated",
-        "warning": (
-            "Results are illustrative and are not "
-            "calibrated to real water utility assets."
-        )
-    }
-
-
-# ============================================================
-# FINANCIAL SUMMARY
-# ============================================================
-
-@app.get("/api/finance")
-def finance():
-
-    replacement_value = sum(
-        asset["replacement_cost"]
-        for asset in ASSETS
-    )
-
-    # Synthetic financial assumptions
-
-    annual_capex = 25000000
-
-    annual_opex = 45000000
-
-    annual_revenue = 85000000
-
-    annual_debt_service = 8000000
-
-    operating_surplus = (
-        annual_revenue - annual_opex
-    )
-
-    cash_after_capex_and_debt = (
-        operating_surplus
-        - annual_capex
-        - annual_debt_service
-    )
-
-    return {
-        "currency": "GBP",
-        "annual_revenue": annual_revenue,
-        "annual_opex": annual_opex,
-        "annual_capex": annual_capex,
-        "annual_debt_service": annual_debt_service,
-        "operating_surplus": operating_surplus,
-        "cash_after_capex_and_debt": (
-            cash_after_capex_and_debt
-        ),
-        "asset_replacement_value": replacement_value,
-        "data_source": "simulated",
-        "note": (
-            "Illustrative financial assumptions. "
-            "Not a regulatory accounting model."
-        )
+        "status": "illustrative models available"
     }
 
 
@@ -522,7 +1236,6 @@ def finance():
 def framework():
 
     return {
-        "company": COMPANY["name"],
         "frameworks": [
             "ISO 55000",
             "IAM Asset Management Anatomy",
@@ -537,19 +1250,17 @@ def framework():
             "Risk-Based Decision Making",
             "Continual Improvement"
         ],
-        "status": "design guidance",
         "note": (
-            "Framework references inform platform design. "
-            "They do not imply certification or compliance."
+            "Frameworks inform platform design. "
+            "No certification or regulatory "
+            "compliance is implied."
         )
     }
 
 
 # ============================================================
-# APPLICATION ENTRYPOINT
+# VERCEL ENTRYPOINT
 # ============================================================
 
-# The top-level variable "app" is the ASGI entrypoint
-# used by Vercel.
-#
-# No additional handler is required for this FastAPI app.
+# The top-level variable 'app' is the ASGI entrypoint.
+# Vercel detects this FastAPI application automatically.
