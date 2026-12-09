@@ -1,15 +1,1216 @@
-const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)], money=(v,d=1)=>`£${Number(v||0).toFixed(d)}m`, source=t=>`<span class="source ${t}">${t}</span>`;
-let assets=[], selected=null, portfolio=[], map=null, markers=[], simTimer=null;
-const get=async p=>{const r=await fetch(p);if(!r.ok)throw Error(await r.text());return r.json()};
-function show(tab){$$('.view').forEach(v=>v.classList.toggle('active',v.id===tab));$$('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));if(tab==='map')setTimeout(()=>map&&map.resize(),50)}
-$$('nav button').forEach(b=>b.onclick=()=>show(b.dataset.tab));$$('[data-goto]').forEach(b=>b.onclick=()=>show(b.dataset.goto));
-function kpi(label,value,note){return `<div class="kpi"><div class="kpi-top"><span>${label}</span>${source('simulated')}</div><strong>${value}</strong><small>${note}</small></div>`}
-function selectAsset(a){selected=a;$('#assetPanel').innerHTML=`<div>${source('simulated')} ${source('calculated')}</div><p class="eyebrow">${a.asset_type_label} · ${a.id}</p><h2>${a.name}</h2><div class="metric-grid"><div><span>Condition</span><b>${a.condition_score}/5</b></div><div><span>Age</span><b>${a.age_years} y</b></div><div><span>Annual failure</span><b>${(a.probability_of_failure*100).toFixed(1)}%</b></div><div><span>Risk exposure</span><b>${money(a.risk_cost_m,2)}</b></div><div><span>Replacement</span><b>${money(a.replacement_cost_m)}</b></div><div><span>Status</span><b class="${a.status}">${a.status}</b></div></div><button id="addAsset" class="primary wide">Add to scenario</button><p class="method">Calculated risk proxy = annual failure probability × monetised consequence. Not a real company assessment.</p>`;$('#addAsset').onclick=()=>addAsset(a)}
-function addAsset(a){if(!portfolio.some(p=>p.asset.id===a.id))portfolio.push({asset:a,action:'refurbish',year:1});renderPortfolio();show('sandbox')}
-function renderPortfolio(){const el=$('#portfolio');if(!portfolio.length){el.innerHTML='<p class="empty-row">Add assets from the Asset explorer.</p>';return}el.innerHTML=portfolio.map((p,i)=>`<div class="portfolio-item"><span><b>${p.asset.name}</b><small>${money(p.asset.risk_cost_m,2)} risk</small></span><select data-i="${i}" class="action"><option ${p.action==='inspect'?'selected':''}>inspect</option><option ${p.action==='maintain'?'selected':''}>maintain</option><option ${p.action==='refurbish'?'selected':''}>refurbish</option><option ${p.action==='replace'?'selected':''}>replace</option></select><input data-i="${i}" class="year" type="number" min="1" max="25" value="${p.year}"><button data-i="${i}" class="remove">×</button></div>`).join('');$$('.action').forEach(x=>x.onchange=e=>portfolio[+e.target.dataset.i].action=e.target.value);$$('.year').forEach(x=>x.onchange=e=>portfolio[+e.target.dataset.i].year=+e.target.value);$$('.remove').forEach(x=>x.onclick=e=>{portfolio.splice(+e.target.dataset.i,1);renderPortfolio()})}
-function initMap(){if(map||!window.maplibregl)return;map=new maplibregl.Map({container:'assetMap',center:[.62,51.08],zoom:7.5,style:{version:8,sources:{osm:{type:'raster',tiles:['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],tileSize:256,attribution:'© OpenStreetMap'}},layers:[{id:'osm',type:'raster',source:'osm'}]}});map.addControl(new maplibregl.NavigationControl(),'top-right');assets.forEach(a=>{const el=document.createElement('div');el.className=`marker-dot ${a.status}`;el.title=a.name;el.onclick=()=>selectAsset(a);markers.push(new maplibregl.Marker({element:el}).setLngLat(a.geometry.coordinates).addTo(map))})}
-function chart(rows){if(!rows.length)return'';const w=600,h=190,p=25,vals=rows.map(r=>r.closing_debt_m),min=Math.min(...vals)*.98,max=Math.max(...vals)*1.02,pts=rows.map((r,i)=>`${p+i*(w-2*p)/(rows.length-1||1)},${h-p-(r.closing_debt_m-min)/(max-min||1)*(h-2*p)}`).join(' ');return `<svg class="spark" viewBox="0 0 ${w} ${h}"><text x="5" y="14">Closing debt (£m)</text><polyline points="${pts}"/><text x="${p}" y="${h-5}">${rows[0].year}</text><text x="${w-p-25}" y="${h-5}">${rows.at(-1).year}</text></svg>`}
-async function runScenario(){const b=$('#runScenario');b.disabled=true;b.textContent='Calculating…';const body={name:'Interactive strategy',horizon_years:+$('#horizon').value,annual_capex_budget_m:+$('#budget').value,population_growth_pct:+$('#growth').value,climate_demand_uplift_pct:+$('#climate').value,efficiency_reduction_pct:+$('#efficiency').value,tariff_change_pct:+$('#tariff').value,interventions:portfolio.map(p=>({asset_id:p.asset.id,action:p.action,year:p.year}))};try{const r=await fetch('/api/scenarios/evaluate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok)throw Error(await r.text());const x=await r.json(),s=x.summary;$('#scenarioResult').innerHTML=`<div class="card-title"><h2>Scenario scorecard</h2>${source('calculated')}</div><div class="score-grid"><div><span>Capex</span><b>${money(s.total_capex_m)}</b></div><div><span>Risk reduction</span><b>${money(s.annual_risk_reduction_m)}/y</b></div><div><span>NPV net value</span><b>${money(s.npv_net_value_m)}</b></div><div><span>End gearing</span><b>${s.end_gearing_pct}%</b></div><div><span>Bill / income</span><b>${s.end_bill_to_income_pct}%</b></div><div><span>Demand change</span><b>${s.end_demand_change_pct}%</b></div></div>${chart(x.finance_forecast)}<p class="method">Outputs combine fictional baselines with calculated assumptions. They are not a price-control or financeability assessment.</p>`}catch(e){$('#scenarioResult').innerHTML=`<h2>Scenario error</h2><p>${e.message}</p>`}finally{b.disabled=false;b.textContent='Evaluate integrated scenario'}}
-$('#runScenario').onclick=runScenario;$('#timeBtn').onclick=()=>{if(simTimer){clearInterval(simTimer);simTimer=null;$('#timeBtn').textContent='Run time'}else{$('#timeBtn').textContent='Pause';simTimer=setInterval(()=>{let y=+$('#simYear').textContent,max=2026+(+$('#horizon').value);if(y>=max){clearInterval(simTimer);simTimer=null;$('#timeBtn').textContent='Run time'}else $('#simYear').textContent=++y},1200)}};$('#resetTime').onclick=()=>{clearInterval(simTimer);simTimer=null;$('#simYear').textContent='2026';$('#timeBtn').textContent='Run time'};
-async function boot(){try{const [a,f,c,e,r,d,g]=await Promise.all([get('/api/assets'),get('/api/finance/baseline'),get('/api/customers/baseline'),get('/api/environment/stations'),get('/api/governance/requirements'),get('/api/governance/data-dictionary'),get('/api/governance/regulatory-register')]);assets=a.items;$('#assetCount').textContent=`${assets.length} water & wastewater assets`;$('#portfolioRisk').textContent=money(assets.reduce((s,x)=>s+x.risk_cost_m,0));$('#overviewKpis').innerHTML=kpi('Annual revenue',money(f.revenue_m),'2026 fictional baseline')+kpi('Regulatory capex envelope',money(f.regulatory_capex_allowance_m),'illustrative, not a determination')+kpi('Per-capita use',`${c.per_capita_consumption_lpd} l/d`,'fictional customer baseline')+kpi('Average bill',`£${c.average_bill_gbp}`,`${c.water_poverty_pct}% water-poverty proxy`);const top=[...assets].sort((x,y)=>y.risk_cost_m-x.risk_cost_m).slice(0,6);$('#riskList').innerHTML=top.map(x=>`<button class="risk-item" data-id="${x.id}"><span><b>${x.name}</b><small>${x.asset_type_label} · condition ${x.condition_score}</small></span><strong>${money(x.risk_cost_m,2)}</strong></button>`).join('');$$('.risk-item').forEach(b=>b.onclick=()=>{selectAsset(assets.find(x=>x.id===b.dataset.id));show('map')});$('#eaStatus').innerHTML=`<b>${e.live?'● Live API connected':'● Fallback metadata active'}</b>`;$('#eaStatus').className=`feed ${e.live?'live':'fallback'}`;$('#eaCopy').textContent=`${e.count} stations returned. ${e.warning||'Station metadata retrieved from the EA flood-monitoring API.'}`;$('#requirements').innerHTML=r.items.map(x=>`<div class="req-row"><b>${x.id}</b><span><b>${x.area}</b><small>${x.basis}</small></span><span>${x.requirement}</span><i class="status ${x.status}">${x.status}</i></div>`).join('');$('#dictionary').innerHTML=d.items.map(x=>`<details><summary>${x.entity} · ${x.field}</summary><p>${x.definition}</p><small>Owner: ${x.owner} · Rule: ${x.quality_rule} · Refresh: ${x.refresh}</small></details>`).join('');$('#regulatory').innerHTML=g.items.map(x=>`<details><summary>${x.topic}</summary><p>${x.body}</p><small>${x.verification}</small></details>`).join('');selectAsset(top[0]);initMap()}catch(e){document.querySelector('main').innerHTML=`<article class="card"><h1>Application failed to load</h1><p>${e.message}</p></article>`}}
+/*
+ South Weald Water
+ Virtual Asset Management Sandbox
+
+ Frontend Version: 0.4.0
+ Compatible with FastAPI Backend v0.3.0
+
+ All asset and financial information is simulated.
+*/
+
+"use strict";
+
+// ============================================================
+// DOM HELPERS
+// ============================================================
+
+const $ = selector => document.querySelector(selector);
+
+const $$ = selector =>
+    Array.from(document.querySelectorAll(selector));
+
+const money = (value, decimals = 1) =>
+    `£${Number(value || 0).toFixed(decimals)}m`;
+
+const moneyGBP = value =>
+    new Intl.NumberFormat("en-GB", {
+        style: "currency",
+        currency: "GBP",
+        maximumFractionDigits: 0
+    }).format(Number(value || 0));
+
+const escapeHTML = value =>
+    String(value ?? "").replace(/[&<>"']/g, character => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    })[character]);
+
+const source = type =>
+    `<span class="source ${escapeHTML(type)}">
+        ${escapeHTML(type)}
+    </span>`;
+
+function setText(selector, value) {
+    const element = $(selector);
+    if (element) element.textContent = value;
+}
+
+function setHTML(selector, html) {
+    const element = $(selector);
+    if (element) element.innerHTML = html;
+}
+
+// ============================================================
+// APPLICATION STATE
+// ============================================================
+
+let assets = [];
+let selected = null;
+let portfolio = [];
+
+let map = null;
+let markers = [];
+let simTimer = null;
+
+let financeData = null;
+let portfolioData = null;
+
+const START_YEAR = 2026;
+
+// ============================================================
+// API CONNECTION
+// ============================================================
+
+async function get(endpoint) {
+
+    const response = await fetch(endpoint);
+
+    if (!response.ok) {
+        throw new Error(
+            `API ${endpoint}: HTTP ${response.status}`
+        );
+    }
+
+    return response.json();
+}
+
+async function optionalGet(endpoint) {
+
+    try {
+        return await get(endpoint);
+    } catch (error) {
+        console.warn(
+            "Optional API unavailable:",
+            endpoint,
+            error.message
+        );
+
+        return null;
+    }
+}
+
+// ============================================================
+// NAVIGATION
+// ============================================================
+
+function show(tab) {
+
+    $$(".view").forEach(view => {
+        view.classList.toggle(
+            "active",
+            view.id === tab
+        );
+    });
+
+    $$("nav button").forEach(button => {
+        button.classList.toggle(
+            "active",
+            button.dataset.tab === tab
+        );
+    });
+
+    if (tab === "map") {
+
+        if (!map) {
+            initMap();
+        }
+
+        setTimeout(() => {
+            if (map) map.resize();
+        }, 150);
+    }
+}
+
+$$("nav button").forEach(button => {
+
+    button.addEventListener("click", () => {
+        show(button.dataset.tab);
+    });
+
+});
+
+$$("[data-goto]").forEach(button => {
+
+    button.addEventListener("click", () => {
+        show(button.dataset.goto);
+    });
+
+});
+
+// ============================================================
+// ASSET DATA NORMALISATION
+// ============================================================
+
+function normaliseAsset(asset) {
+
+    const probability = Number(
+        asset.probability_of_failure ??
+        asset.failure_probability ??
+        0
+    );
+
+    const criticality = Number(
+        asset.criticality ?? 1
+    );
+
+    const riskScore = Number(
+        asset.risk_score ??
+        probability * criticality
+    );
+
+    const replacementCostM = Number(
+        asset.replacement_cost_m ??
+        (asset.replacement_cost || 0) / 1000000
+    );
+
+    const riskCostM = Number(
+        asset.risk_cost_m ??
+        probability * replacementCostM *
+        Math.max(1, criticality) / 5
+    );
+
+    let status = "good";
+
+    if (riskScore >= 1.5) {
+        status = "critical";
+    } else if (riskScore >= 0.6) {
+        status = "warning";
+    }
+
+    const longitude = Number(
+        asset.longitude ??
+        asset.geometry?.coordinates?.[0]
+    );
+
+    const latitude = Number(
+        asset.latitude ??
+        asset.geometry?.coordinates?.[1]
+    );
+
+    return {
+        ...asset,
+
+        id: asset.id,
+
+        name: asset.name,
+
+        asset_type_label:
+            asset.asset_type_label ??
+            asset.type ??
+            "Unknown asset",
+
+        condition_score:
+            asset.condition_score ??
+            asset.condition ??
+            1,
+
+        age_years:
+            asset.age_years ??
+            asset.age ??
+            0,
+
+        probability_of_failure: probability,
+
+        criticality,
+
+        risk_score: riskScore,
+
+        replacement_cost_m: replacementCostM,
+
+        risk_cost_m: riskCostM,
+
+        status,
+
+        geometry: {
+            type: "Point",
+            coordinates: [
+                longitude,
+                latitude
+            ]
+        }
+    };
+}
+
+// ============================================================
+// KPI COMPONENTS
+// ============================================================
+
+function kpi(label, value, note) {
+
+    return `
+        <div class="kpi">
+            <div class="kpi-top">
+                <span>${escapeHTML(label)}</span>
+                ${source("simulated")}
+            </div>
+
+            <strong>${escapeHTML(value)}</strong>
+
+            <small>${escapeHTML(note)}</small>
+        </div>
+    `;
+}
+
+// ============================================================
+// ASSET INFORMATION PANEL
+// ============================================================
+
+function selectAsset(asset) {
+
+    if (!asset) return;
+
+    selected = asset;
+
+    setHTML("#assetPanel", `
+        <div>
+            ${source("simulated")}
+            ${source("calculated")}
+        </div>
+
+        <p class="eyebrow">
+            ${escapeHTML(asset.asset_type_label)}
+            · ${escapeHTML(asset.id)}
+        </p>
+
+        <h2>${escapeHTML(asset.name)}</h2>
+
+        <div class="metric-grid">
+
+            <div>
+                <span>Condition</span>
+                <b>${asset.condition_score}/5</b>
+            </div>
+
+            <div>
+                <span>Age</span>
+                <b>${asset.age_years} years</b>
+            </div>
+
+            <div>
+                <span>Annual failure probability</span>
+                <b>
+                    ${(asset.probability_of_failure * 100)
+                        .toFixed(1)}%
+                </b>
+            </div>
+
+            <div>
+                <span>Illustrative risk exposure</span>
+                <b>${money(asset.risk_cost_m, 2)}</b>
+            </div>
+
+            <div>
+                <span>Replacement cost</span>
+                <b>${money(asset.replacement_cost_m)}</b>
+            </div>
+
+            <div>
+                <span>Risk classification</span>
+                <b class="${escapeHTML(asset.status)}">
+                    ${escapeHTML(asset.status)}
+                </b>
+            </div>
+
+        </div>
+
+        <button
+            id="addAsset"
+            class="primary wide"
+            type="button"
+        >
+            Add to investment scenario
+        </button>
+
+        <p class="method">
+            Synthetic asset information.
+            Risk exposure is an illustrative proxy
+            and is not a validated engineering assessment.
+        </p>
+    `);
+
+    const button = $("#addAsset");
+
+    if (button) {
+        button.addEventListener("click", () => {
+            addAsset(asset);
+        });
+    }
+}
+
+// ============================================================
+// INVESTMENT PORTFOLIO
+// ============================================================
+
+function addAsset(asset) {
+
+    if (!portfolio.some(
+        item => item.asset.id === asset.id
+    )) {
+
+        portfolio.push({
+            asset,
+            action: "refurbish",
+            year: 1
+        });
+    }
+
+    renderPortfolio();
+    show("sandbox");
+}
+
+function renderPortfolio() {
+
+    const element = $("#portfolio");
+
+    if (!element) return;
+
+    if (!portfolio.length) {
+
+        element.innerHTML = `
+            <p class="empty-row">
+                Select assets from the Asset Explorer
+                to build an investment portfolio.
+            </p>
+        `;
+
+        return;
+    }
+
+    element.innerHTML = portfolio.map((item, index) => `
+        <div class="portfolio-item">
+
+            <span>
+                <b>${escapeHTML(item.asset.name)}</b>
+
+                <small>
+                    ${money(item.asset.risk_cost_m, 2)}
+                    illustrative risk exposure
+                </small>
+            </span>
+
+            <select
+                data-i="${index}"
+                class="action"
+                aria-label="Intervention"
+            >
+                ${[
+                    "inspect",
+                    "maintain",
+                    "refurbish",
+                    "replace"
+                ].map(action => `
+                    <option
+                        value="${action}"
+                        ${item.action === action
+                            ? "selected"
+                            : ""}
+                    >
+                        ${action}
+                    </option>
+                `).join("")}
+            </select>
+
+            <input
+                data-i="${index}"
+                class="year"
+                type="number"
+                min="1"
+                max="25"
+                value="${item.year}"
+                aria-label="Intervention year"
+            >
+
+            <button
+                data-i="${index}"
+                class="remove"
+                type="button"
+                aria-label="Remove asset"
+            >
+                Remove
+            </button>
+
+        </div>
+    `).join("");
+
+    $$(".action").forEach(element => {
+
+        element.addEventListener("change", event => {
+
+            const index = Number(
+                event.target.dataset.i
+            );
+
+            portfolio[index].action =
+                event.target.value;
+        });
+    });
+
+    $$(".year").forEach(element => {
+
+        element.addEventListener("change", event => {
+
+            const index = Number(
+                event.target.dataset.i
+            );
+
+            const year = Number(
+                event.target.value
+            );
+
+            portfolio[index].year =
+                Math.min(25, Math.max(1, year || 1));
+        });
+    });
+
+    $$(".remove").forEach(element => {
+
+        element.addEventListener("click", event => {
+
+            const index = Number(
+                event.target.dataset.i
+            );
+
+            portfolio.splice(index, 1);
+
+            renderPortfolio();
+        });
+    });
+}
+
+// ============================================================
+// INTERACTIVE MAP
+// ============================================================
+
+function initMap() {
+
+    const container = $("#assetMap");
+
+    if (!container) return;
+
+    if (map) return;
+
+    if (!window.maplibregl) {
+
+        container.innerHTML = `
+            <p>
+                MapLibre could not be loaded.
+                Check the browser connection.
+            </p>
+        `;
+
+        return;
+    }
+
+    try {
+
+        map = new maplibregl.Map({
+
+            container: "assetMap",
+
+            center: [0.45, 51.0],
+
+            zoom: 8,
+
+            style: {
+
+                version: 8,
+
+                sources: {
+
+                    osm: {
+
+                        type: "raster",
+
+                        tiles: [
+                            "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+                        ],
+
+                        tileSize: 256,
+
+                        attribution:
+                            "© OpenStreetMap contributors"
+                    }
+                },
+
+                layers: [
+                    {
+                        id: "osm",
+                        type: "raster",
+                        source: "osm"
+                    }
+                ]
+            }
+        });
+
+        map.addControl(
+            new maplibregl.NavigationControl(),
+            "top-right"
+        );
+
+        map.on("load", () => {
+            addMapMarkers();
+            map.resize();
+        });
+
+    } catch (error) {
+
+        console.error(
+            "Map initialisation failed:",
+            error
+        );
+
+        container.textContent =
+            "Unable to initialise the map: " +
+            error.message;
+    }
+}
+
+function addMapMarkers() {
+
+    if (!map) return;
+
+    markers.forEach(marker => marker.remove());
+    markers = [];
+
+    assets.forEach(asset => {
+
+        const coordinates =
+            asset.geometry.coordinates;
+
+        if (
+            !Number.isFinite(coordinates[0]) ||
+            !Number.isFinite(coordinates[1])
+        ) {
+            return;
+        }
+
+        const element =
+            document.createElement("button");
+
+        element.type = "button";
+
+        element.className =
+            `marker-dot ${asset.status}`;
+
+        element.title = asset.name;
+
+        element.setAttribute(
+            "aria-label",
+            `View ${asset.name}`
+        );
+
+        element.style.cursor = "pointer";
+
+        element.addEventListener("click", () => {
+            selectAsset(asset);
+        });
+
+        const marker = new maplibregl.Marker({
+            element
+        })
+            .setLngLat(coordinates)
+            .addTo(map);
+
+        markers.push(marker);
+    });
+}
+
+// ============================================================
+// PORTFOLIO SUMMARY
+// ============================================================
+
+function renderOverview() {
+
+    const totalRisk = assets.reduce(
+        (sum, asset) =>
+            sum + asset.risk_cost_m,
+        0
+    );
+
+    setText(
+        "#assetCount",
+        `${assets.length} water & wastewater assets`
+    );
+
+    setText(
+        "#portfolioRisk",
+        money(totalRisk, 2)
+    );
+
+    const annualRevenueM =
+        (financeData?.annual_revenue || 0) /
+        1000000;
+
+    const annualCapexM =
+        (financeData?.annual_capex || 0) /
+        1000000;
+
+    const averageCondition =
+        portfolioData?.average_condition ??
+        0;
+
+    const highRisk =
+        portfolioData?.high_risk_assets ??
+        0;
+
+    setHTML("#overviewKpis",
+
+        kpi(
+            "Annual revenue",
+            money(annualRevenueM),
+            "Fictional annual baseline"
+        ) +
+
+        kpi(
+            "Annual CAPEX",
+            money(annualCapexM),
+            "Illustrative investment budget"
+        ) +
+
+        kpi(
+            "Average asset condition",
+            `${averageCondition}/5`,
+            "1 = good, 5 = very poor"
+        ) +
+
+        kpi(
+            "High-risk assets",
+            String(highRisk),
+            "Synthetic portfolio classification"
+        )
+    );
+
+    const topAssets = [...assets]
+        .sort(
+            (a, b) =>
+                b.risk_cost_m - a.risk_cost_m
+        )
+        .slice(0, 6);
+
+    setHTML("#riskList",
+
+        topAssets.map(asset => `
+            <button
+                class="risk-item"
+                data-id="${escapeHTML(asset.id)}"
+                type="button"
+            >
+                <span>
+                    <b>${escapeHTML(asset.name)}</b>
+
+                    <small>
+                        ${escapeHTML(asset.asset_type_label)}
+                        · condition ${asset.condition_score}
+                    </small>
+                </span>
+
+                <strong>
+                    ${money(asset.risk_cost_m, 2)}
+                </strong>
+            </button>
+        `).join("")
+    );
+
+    $$(".risk-item").forEach(button => {
+
+        button.addEventListener("click", () => {
+
+            const asset = assets.find(
+                item =>
+                    item.id === button.dataset.id
+            );
+
+            selectAsset(asset);
+
+            show("map");
+        });
+    });
+}
+
+// ============================================================
+// FINANCIAL INFORMATION
+// ============================================================
+
+function renderFinance() {
+
+    if (!financeData) return;
+
+    const element = $("#financeSummary");
+
+    if (!element) return;
+
+    element.innerHTML = `
+        <h3>Financial Baseline</h3>
+
+        <p>
+            Annual revenue:
+            ${moneyGBP(financeData.annual_revenue)}
+        </p>
+
+        <p>
+            Annual OPEX:
+            ${moneyGBP(financeData.annual_opex)}
+        </p>
+
+        <p>
+            Annual CAPEX:
+            ${moneyGBP(financeData.annual_capex)}
+        </p>
+
+        <p>
+            Annual debt service:
+            ${moneyGBP(financeData.annual_debt_service)}
+        </p>
+
+        <p class="method">
+            These figures are fictional and
+            do not represent an Ofwat determination.
+        </p>
+    `;
+}
+
+// ============================================================
+// SCENARIO SIMULATION
+// ============================================================
+
+async function runScenario() {
+
+    const button = $("#runScenario");
+    const result = $("#scenarioResult");
+
+    if (!result) return;
+
+    const years = Math.min(
+        50,
+        Math.max(
+            1,
+            Number($("#horizon")?.value || 10)
+        )
+    );
+
+    const budgetM = Math.max(
+        0,
+        Number($("#budget")?.value || 0)
+    );
+
+    const investmentGBP =
+        budgetM * 1000000;
+
+    if (button) {
+        button.disabled = true;
+        button.textContent = "Calculating...";
+    }
+
+    result.innerHTML = `
+        <p>Running investment simulation...</p>
+    `;
+
+    try {
+
+        const response = await get(
+            `/api/simulate?years=${years}` +
+            `&investment=${investmentGBP}`
+        );
+
+        const baselineRisk =
+            Number(response.baseline_risk);
+
+        const futureRisk =
+            Number(response.future_risk);
+
+        const change =
+            Number(response.risk_change);
+
+        result.innerHTML = `
+            <div class="card-title">
+                <h2>Scenario Results</h2>
+                ${source("calculated")}
+            </div>
+
+            <div class="score-grid">
+
+                <div>
+                    <span>Simulation period</span>
+                    <b>${years} years</b>
+                </div>
+
+                <div>
+                    <span>Investment</span>
+                    <b>${money(budgetM)}</b>
+                </div>
+
+                <div>
+                    <span>Baseline risk</span>
+                    <b>${baselineRisk.toFixed(2)}</b>
+                </div>
+
+                <div>
+                    <span>Future risk</span>
+                    <b>${futureRisk.toFixed(2)}</b>
+                </div>
+
+                <div>
+                    <span>Change in risk</span>
+                    <b>${change.toFixed(2)}</b>
+                </div>
+
+                <div>
+                    <span>Risk reduction</span>
+                    <b>
+                        ${Number(
+                            response.risk_reduction_percent
+                        ).toFixed(1)}%
+                    </b>
+                </div>
+
+            </div>
+
+            <p class="method">
+                Illustrative deterministic simulation.
+
+                This model currently evaluates
+                total investment and time.
+
+                Asset-specific interventions,
+                customer demand and climate controls
+                are not yet connected to the calculation.
+            </p>
+        `;
+
+    } catch (error) {
+
+        console.error(error);
+
+        result.innerHTML = `
+            <h2>Simulation error</h2>
+            <p>${escapeHTML(error.message)}</p>
+        `;
+
+    } finally {
+
+        if (button) {
+            button.disabled = false;
+            button.textContent =
+                "Evaluate integrated scenario";
+        }
+    }
+}
+
+// ============================================================
+// SIMULATION TIME CONTROLS
+// ============================================================
+
+function stopSimulation() {
+
+    if (simTimer) {
+        clearInterval(simTimer);
+        simTimer = null;
+    }
+
+    setText("#timeBtn", "Run time");
+}
+
+function advanceTime() {
+
+    const yearElement = $("#simYear");
+
+    if (!yearElement) return;
+
+    const currentYear =
+        Number(yearElement.textContent) ||
+        START_YEAR;
+
+    const horizon =
+        Number($("#horizon")?.value || 10);
+
+    const maximumYear =
+        START_YEAR + horizon;
+
+    if (currentYear >= maximumYear) {
+
+        stopSimulation();
+        return;
+    }
+
+    yearElement.textContent =
+        currentYear + 1;
+}
+
+function toggleSimulation() {
+
+    if (simTimer) {
+
+        stopSimulation();
+        return;
+    }
+
+    setText("#timeBtn", "Pause");
+
+    simTimer = setInterval(
+        advanceTime,
+        1200
+    );
+}
+
+function resetSimulation() {
+
+    stopSimulation();
+
+    setText(
+        "#simYear",
+        String(START_YEAR)
+    );
+}
+
+// ============================================================
+// ENVIRONMENTAL DATA
+// ============================================================
+
+function renderEnvironment() {
+
+    setHTML("#eaStatus", `
+        <b>Environmental API integration pending</b>
+    `);
+
+    setText(
+        "#eaCopy",
+        "The Environment Agency integration will " +
+        "be connected in a future release. " +
+        "No live monitoring data is currently displayed."
+    );
+}
+
+// ============================================================
+// GOVERNANCE
+// ============================================================
+
+function renderGovernance() {
+
+    setHTML("#requirements", `
+        <div class="req-row">
+            <b>AM-001</b>
+            <span>
+                <b>Strategic alignment</b>
+                <small>ISO 55000 principles</small>
+            </span>
+            <span>
+                Connect organisational objectives
+                to asset management decisions.
+            </span>
+            <i class="status">Planned</i>
+        </div>
+
+        <div class="req-row">
+            <b>AM-002</b>
+            <span>
+                <b>Lifecycle management</b>
+                <small>IAM guidance</small>
+            </span>
+            <span>
+                Evaluate whole-life cost,
+                risk and performance.
+            </span>
+            <i class="status">Planned</i>
+        </div>
+
+        <div class="req-row">
+            <b>AM-003</b>
+            <span>
+                <b>Asset information</b>
+                <small>GFMAM guidance</small>
+            </span>
+            <span>
+                Establish data quality,
+                ownership and traceability.
+            </span>
+            <i class="status">Planned</i>
+        </div>
+    `);
+
+    setHTML("#dictionary", `
+        <details>
+            <summary>Asset Register</summary>
+
+            <p>
+                Asset ID, type, location,
+                age, condition, criticality,
+                failure probability and cost.
+            </p>
+
+            <small>
+                Current data source: Synthetic
+            </small>
+        </details>
+    `);
+
+    setHTML("#regulatory", `
+        <details>
+            <summary>
+                Water Sector Regulatory Framework
+            </summary>
+
+            <p>
+                The regulatory register will cover
+                relevant water quality,
+                environmental, economic regulation,
+                abstraction and resilience requirements.
+            </p>
+
+            <small>
+                Detailed legislative verification
+                and applicability assessment pending.
+            </small>
+        </details>
+    `);
+}
+
+// ============================================================
+// APPLICATION INITIALISATION
+// ============================================================
+
+async function boot() {
+
+    console.log(
+        "South Weald Water frontend v0.4.0 starting"
+    );
+
+    try {
+
+        // Only request endpoints that currently exist.
+
+        const [
+            assetResponse,
+            portfolioResponse,
+            financeResponse
+        ] = await Promise.all([
+
+            get("/api/assets"),
+
+            get("/api/portfolio"),
+
+            get("/api/finance")
+        ]);
+
+        // Convert the existing FastAPI asset schema
+        // into the frontend schema.
+
+        assets = (
+            assetResponse.assets || []
+        ).map(normaliseAsset);
+
+        portfolioData = portfolioResponse;
+
+        financeData = financeResponse;
+
+        console.log(
+            `${assets.length} assets loaded`
+        );
+
+        renderOverview();
+
+        renderFinance();
+
+        renderEnvironment();
+
+        renderGovernance();
+
+        renderPortfolio();
+
+        if (assets.length) {
+
+            const highestRisk = [...assets]
+                .sort(
+                    (a, b) =>
+                        b.risk_cost_m - a.risk_cost_m
+                )[0];
+
+            selectAsset(highestRisk);
+        }
+
+        // Map is initialised when Asset Explorer opens.
+
+        const runButton = $("#runScenario");
+
+        if (runButton) {
+            runButton.addEventListener(
+                "click",
+                runScenario
+            );
+        }
+
+        const timeButton = $("#timeBtn");
+
+        if (timeButton) {
+            timeButton.addEventListener(
+                "click",
+                toggleSimulation
+            );
+        }
+
+        const resetButton = $("#resetTime");
+
+        if (resetButton) {
+            resetButton.addEventListener(
+                "click",
+                resetSimulation
+            );
+        }
+
+        console.log(
+            "South Weald Water initialised successfully"
+        );
+
+    } catch (error) {
+
+        console.error(
+            "Application initialisation failed:",
+            error
+        );
+
+        const main = $("main");
+
+        if (main) {
+
+            main.innerHTML = `
+                <article class="card">
+
+                    <h1>Application failed to load</h1>
+
+                    <p>
+                        ${escapeHTML(error.message)}
+                    </p>
+
+                    <p>
+                        Check the FastAPI endpoints:
+                    </p>
+
+                    <ul>
+                        <li>/api/assets</li>
+                        <li>/api/portfolio</li>
+                        <li>/api/finance</li>
+                    </ul>
+
+                </article>
+            `;
+        }
+    }
+}
+
+// ============================================================
+// START APPLICATION
+// ============================================================
+
 boot();
