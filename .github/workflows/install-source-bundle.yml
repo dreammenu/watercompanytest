@@ -1,0 +1,150 @@
+name: Install South Weald Water Source Bundle
+
+on:
+  push:
+    branches:
+      - develop
+    paths:
+      - ".github/workflows/install-source-bundle.yml"
+      - "South_Weald_Water_v0.7_FINAL_COPY_PASTE_SOURCE.md"
+
+permissions:
+  contents: write
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@v4
+        with:
+          ref: develop
+          persist-credentials: true
+
+      - name: Extract source files
+        shell: bash
+        run: |
+          python - <<'PY'
+          import re
+          from pathlib import Path
+
+          source = Path(
+              "South_Weald_Water_v0.7_FINAL_COPY_PASTE_SOURCE.md"
+          )
+
+          if not source.is_file():
+              raise SystemExit("Source bundle not found.")
+
+          text = source.read_text(encoding="utf-8")
+
+          pattern = re.compile(
+              r"^##\s+`([^`\n]+)`[ \t]*\n"
+              r"(?:[ \t]*\n)*"
+              r"^(`{3,})([^\n]*)\n"
+              r"(.*?)"
+              r"^\3[ \t]*$",
+              re.MULTILINE | re.DOTALL
+          )
+
+          allowed_roots = {
+              "api",
+              "backend",
+              "public",
+              ".github"
+          }
+
+          allowed_root_files = {
+              ".gitignore",
+              "requirements.txt",
+              "vercel.json",
+              "README.md",
+              "pytest.ini",
+              "pyproject.toml"
+          }
+
+          files = {}
+
+          for match in pattern.finditer(text):
+              filename = match.group(1).strip()
+              content = match.group(4)
+
+              path = Path(filename)
+
+              if (
+                  path.is_absolute()
+                  or ".." in path.parts
+                  or not filename
+              ):
+                  raise SystemExit(
+                      f"Unsafe filename: {filename}"
+                  )
+
+              if (
+                  path.parts[0] not in allowed_roots
+                  and filename not in allowed_root_files
+              ):
+                  raise SystemExit(
+                      f"Unexpected destination: {filename}"
+                  )
+
+              if filename in files:
+                  raise SystemExit(
+                      f"Duplicate file: {filename}"
+                  )
+
+              files[filename] = content
+
+          print(f"Found {len(files)} source files:")
+
+          for filename in sorted(files):
+              print(f"  {filename}")
+
+          if len(files) < 10:
+              raise SystemExit(
+                  "Extraction stopped: fewer than 10 files found."
+              )
+
+          if "api/index.py" not in files:
+              raise SystemExit(
+                  "Extraction stopped: api/index.py missing."
+              )
+
+          if "vercel.json" not in files:
+              raise SystemExit(
+                  "Extraction stopped: vercel.json missing."
+              )
+
+          for filename, content in files.items():
+              path = Path(filename)
+              path.parent.mkdir(
+                  parents=True,
+                  exist_ok=True
+              )
+              path.write_text(
+                  content,
+                  encoding="utf-8"
+              )
+
+          print("Source extraction completed.")
+          PY
+
+      - name: Validate Python syntax
+        run: |
+          python -m compileall -q api backend
+
+      - name: Commit extracted files
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "Install South Weald Water v0.7 source [skip ci]"
+            git push origin HEAD:develop
+          fi
