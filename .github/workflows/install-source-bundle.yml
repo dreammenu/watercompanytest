@@ -84,14 +84,15 @@ jobs:
               ".github"
           }
 
-          allowed_root_files = {
-              ".gitignore",
-              "requirements.txt",
-              "vercel.json",
-              "README.md",
-              "pytest.ini",
-              "pyproject.toml"
-          }
+         allowed_root_files = {
+    ".gitignore",
+    "requirements.txt",
+    "vercel.json",
+    "README.md",
+    "MANUAL_COPY_MANIFEST.md",
+    "pytest.ini",
+    "pyproject.toml"
+}
 
           protected_files = {
               ".github/workflows/install-source-bundle.yml",
