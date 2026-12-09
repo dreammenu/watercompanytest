@@ -1,8 +1,116 @@
-<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="South Weald Water virtual asset management sandbox"><title>South Weald Water Sandbox</title><link href="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.css" rel="stylesheet"><link href="/styles.css" rel="stylesheet"></head><body>
-<header><div class="brand"><div class="logo">S</div><div><b>South Weald Water</b><small>Virtual company sandbox · v0.1</small></div></div><nav><button data-tab="overview" class="active">Overview</button><button data-tab="map">Asset explorer</button><button data-tab="sandbox">Sandbox</button><button data-tab="governance">Governance</button></nav><span class="provenance">● Provenance visible</span></header>
-<main><section id="overview" class="view active"><div class="hero"><div><p class="eyebrow">Integrated water & wastewater · Kent and East Sussex</p><h1>Explore how assets, customers, finance and the environment shape long-term value.</h1><p>A fictional company using simulated infrastructure, calculated decision metrics and live or labelled fallback Environment Agency station metadata.</p></div><div class="hero-stat"><span>Portfolio risk exposure</span><strong id="portfolioRisk">—</strong><small>annualised sandbox proxy</small></div></div><div class="kpis" id="overviewKpis"></div><div class="two"><article class="card"><div class="card-title"><div><p class="eyebrow">Priority assets</p><h2>Highest modelled risk</h2></div><span class="source calculated">calculated</span></div><div id="riskList"></div></article><article class="card"><div class="card-title"><div><p class="eyebrow">Environmental feed</p><h2>Environment Agency stations</h2></div><span class="source real">real</span></div><div id="eaStatus" class="feed">Loading…</div><p id="eaCopy"></p><button class="secondary" data-goto="map">Open asset map</button></article></div></section>
-<section id="map" class="view"><div class="map-layout"><div class="map-wrap"><div class="map-bar"><div><p class="eyebrow">Simulated register</p><h2 id="assetCount">Asset explorer</h2></div><div class="legend"><span><i class="serviceable"></i>serviceable</span><span><i class="watch"></i>watch</span><span><i class="poor"></i>poor</span></div></div><div id="assetMap"></div></div><aside class="asset-panel" id="assetPanel"><div class="empty"><b>Select an asset</b><p>Choose a map marker or a priority asset.</p></div></aside></div></section>
-<section id="sandbox" class="view"><div class="sandbox-head"><div><p class="eyebrow">Hybrid simulation</p><h1>Investment & future scenarios</h1><p>The company advances automatically; pause, change assumptions and interventions, then recalculate an alternative future.</p></div><div class="clock"><span>Simulation year</span><strong id="simYear">2026</strong><button id="timeBtn" class="primary">Run time</button><button id="resetTime" class="secondary">Reset</button></div></div><div class="scenario-grid"><article class="card"><h2>Assumptions</h2><div class="form-grid"><label>Horizon (years)<input id="horizon" type="number" min="1" max="25" value="10"></label><label>Annual capex budget (£m)<input id="budget" type="number" min="0" value="85"></label><label>Population growth (% p.a.)<input id="growth" type="number" step="0.1" value="0.7"></label><label>Climate demand uplift (%)<input id="climate" type="number" step="0.5" value="3"></label><label>Efficiency reduction (%)<input id="efficiency" type="number" step="0.5" value="5"></label><label>Real tariff change (% p.a.)<input id="tariff" type="number" step="0.25" value="0"></label></div><h3>Intervention portfolio</h3><div id="portfolio"><p class="empty-row">Add assets from the Asset explorer.</p></div><button id="runScenario" class="primary wide">Evaluate integrated scenario</button></article><article class="card" id="scenarioResult"><div class="empty-result"><b>Run a scenario</b><p>Results connect asset risk, demand, customer bills, opex, capex, debt and regulatory headroom.</p></div></article></div></section>
-<section id="governance" class="view"><div class="hero compact"><div><p class="eyebrow">Asset management system design</p><h1>Traceable requirements, information governance and assurance.</h1><p>Design interpretation of supplied guidance. ISO 55000:2014 provides overview, principles and terminology; it is not the requirements standard. No compliance or legal status is asserted.</p></div></div><article class="card top"><h2>Requirements traceability</h2><div id="requirements"></div></article><div class="two gov"><article class="card"><h2>Decision-led data dictionary</h2><div id="dictionary"></div></article><article class="card"><h2>Regulatory topics for verification</h2><div id="regulatory"></div></article></div></section></main>
-<footer><span>South Weald Water is fictional. Never use sandbox outputs as operational, regulatory or investment advice.</span><span><i class="source real">real</i> <i class="source simulated">simulated</i> <i class="source calculated">calculated</i></span></footer>
-<script src="https://unpkg.com/maplibre-gl@5.1.0/dist/maplibre-gl.js"></script><script src="/app.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="South Weald Water synthetic asset-management learning simulator">
+  <title>South Weald Water · Simulator v0.7</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button class="brand" data-view="home" aria-label="South Weald Water home">
+      <span class="brand-mark">S</span><span><b>South Weald Water</b><small>Connected asset simulator · v0.7</small></span>
+    </button>
+    <nav id="nav">
+      <button data-view="home" class="active">Start</button>
+      <button data-view="portfolio">World</button>
+      <button data-view="plan">Plan</button>
+      <button data-view="results">Timeline</button>
+      <button data-view="compare">Compare</button>
+      <button data-view="learn">Learn</button>
+    </nav>
+    <span class="model-badge"><i></i>Synthetic model</span>
+  </header>
+
+  <main>
+    <section id="home" class="view active">
+      <div class="hero">
+        <div>
+          <p class="eyebrow">Asset management as a playable system</p>
+          <h1>Run the company. Make the trade-offs. See the consequences.</h1>
+          <p>Manage a fictional integrated water and wastewater company across ageing assets, uncertain information, constrained budgets, shocks, customer outcomes and non-adjustable statutory proxies.</p>
+          <div class="hero-actions">
+            <button class="primary" id="guidedStart">Choose a guided challenge</button>
+            <button class="secondary inverse" id="sandboxStart">Open sandbox</button>
+          </div>
+          <p class="disclaimer">Learning simulator only — not a calibrated operational digital twin, compliance assessment or investment recommendation.</p>
+        </div>
+        <div class="hero-score">
+          <span>Connected world</span><strong>141</strong><small>simulated assets</small>
+          <div class="mini-grid"><span>Water</span><span>Wastewater</span><span>Customers</span><span>Finance</span></div>
+        </div>
+      </div>
+
+      <div class="section-head"><div><p class="eyebrow">Two ways to play</p><h2>Guidance when you want it. Freedom when you do not.</h2></div></div>
+      <div class="mode-grid">
+        <article class="mode-card guided"><span class="mode-icon">◎</span><h3>Guided challenges</h3><p>Take on drought, river recovery and financial-pressure missions with objectives, scripted shocks, learning prompts and a debrief.</p><button class="secondary" id="guidedCard">View challenges</button></article>
+        <article class="mode-card sandbox"><span class="mode-icon">∞</span><h3>Open sandbox</h3><p>Set value weights, policies, budgets, event timing and asset interventions. Save alternatives and compare consequences.</p><button class="secondary" id="sandboxCard">Configure sandbox</button></article>
+      </div>
+
+      <div id="challengePanel" class="panel hidden">
+        <div class="section-head"><div><p class="eyebrow">Guided mode</p><h2>Select a board-level challenge</h2></div><button class="text-button" id="closeChallenges">Close</button></div>
+        <div id="challengeCards" class="challenge-grid"></div>
+      </div>
+
+      <div class="provenance-strip">
+        <span><i class="dot simulated"></i><b>Simulated</b> fictional company and asset data</span>
+        <span><i class="dot calculated"></i><b>Calculated</b> model-derived consequences</span>
+        <span><i class="dot real"></i><b>Real</b> contextual feed, never used as calibration</span>
+      </div>
+    </section>
+
+    <section id="portfolio" class="view">
+      <div class="page-head"><div><p class="eyebrow">The connected world</p><h1>Asset portfolio</h1><p>Estimated condition is visible. True synthetic condition is revealed by inspection and in the end-of-run debrief.</p></div><div class="filters"><select id="systemFilter"><option value="">All systems</option><option value="water">Water</option><option value="wastewater">Wastewater</option></select><input id="assetSearch" placeholder="Search assets" aria-label="Search assets"></div></div>
+      <div class="world-grid">
+        <article class="map-card"><div class="map-key"><span><i class="asset-dot good"></i>lower estimated risk</span><span><i class="asset-dot watch"></i>watch</span><span><i class="asset-dot poor"></i>high</span></div><div id="assetMap" class="asset-map" aria-label="Simulated asset map"></div></article>
+        <aside id="assetDetail" class="asset-detail"><div class="empty-state"><b>Select an asset</b><p>Choose a map point or portfolio row.</p></div></aside>
+      </div>
+      <article class="table-card"><div class="table-head"><b id="assetCount">Assets</b><span>Ranked using estimated risk; uncertainty matters.</span></div><div class="asset-table-wrap"><table><thead><tr><th>Asset</th><th>System</th><th>Est. condition</th><th>Uncertainty</th><th>Annual failure</th><th>Est. risk</th><th></th></tr></thead><tbody id="assetRows"></tbody></table></div></article>
+    </section>
+
+    <section id="plan" class="view">
+      <div class="page-head"><div><p class="eyebrow" id="modeLabel">Open sandbox</p><h1>Strategy room</h1><p id="modeBrief">Configure a future, then commit the plan and observe the consequences.</p></div><div class="run-box"><label>Scenario name<input id="scenarioName" value="Strategy A" maxlength="80"></label><button class="primary" id="runSimulation">Run scenario</button></div></div>
+      <div id="objectivePanel" class="objective-panel hidden"></div>
+      <div class="strategy-layout">
+        <div>
+          <article class="panel"><div class="panel-title"><div><p class="eyebrow">Value framework</p><h2>What does good look like?</h2></div><span id="weightTotal" class="pill">100%</span></div><p class="helper">Weights shape the synthetic value score; they do not change statutory proxy thresholds.</p><div id="weightControls" class="weight-grid"></div></article>
+          <article class="panel"><div class="panel-title"><div><p class="eyebrow">Adjustable policy</p><h2>Budgets and operating choices</h2></div><span class="tag policy">adjustable</span></div><div id="policyControls" class="control-grid"></div></article>
+          <article class="panel"><div class="panel-title"><div><p class="eyebrow">Uncertainty and shocks</p><h2>Event deck</h2></div><button class="text-button" id="addEvent">Add event</button></div><div id="eventList"></div></article>
+        </div>
+        <aside>
+          <article class="panel sticky"><div class="panel-title"><div><p class="eyebrow">Investment programme</p><h2>Planned interventions</h2></div><span id="planCount" class="pill">0</span></div><div id="interventionList"><p class="empty-row">Add an asset from the World view.</p></div><button class="secondary wide" data-view="portfolio">Find assets</button></article>
+          <article class="panel statutory"><div class="panel-title"><div><p class="eyebrow">Non-adjustable proxies</p><h2>Statutory guardrails</h2></div><span class="tag locked">locked</span></div><div id="statutoryList"></div></article>
+        </aside>
+      </div>
+    </section>
+
+    <section id="results" class="view">
+      <div id="noResults" class="empty-page"><span>↗</span><h1>No scenario results yet</h1><p>Configure a guided challenge or open sandbox strategy, then run the simulation.</p><button class="primary" data-view="plan">Open strategy room</button></div>
+      <div id="resultsBody" class="hidden">
+        <div class="page-head"><div><p class="eyebrow">Operations log and debrief</p><h1 id="resultTitle">Scenario result</h1><p>Move through annual rounds to inspect decisions, shocks, failures and measurable consequences.</p></div><div class="result-actions"><button class="secondary" id="saveScenario">Save for comparison</button><button class="secondary" id="exportCsv">Export timeline CSV</button></div></div>
+        <div id="scoreCards" class="score-cards"></div>
+        <article class="timeline-card"><div class="timeline-top"><button id="prevYear" class="round">←</button><div><span>Annual round</span><strong id="timelineYear">—</strong></div><input id="timelineSlider" type="range" min="0" max="0" value="0"><button id="nextYear" class="round">→</button></div><div id="yearDetail" class="year-detail"></div></article>
+        <div class="results-grid"><article class="panel"><div class="panel-title"><h2>Value trajectory</h2><span class="tag calculated">calculated</span></div><div id="trajectory"></div></article><article class="panel"><div class="panel-title"><h2>Requirements status</h2><span class="tag locked">statutory separated</span></div><div id="requirementResults"></div></article></div>
+        <div class="results-grid"><article class="panel"><h2>Highest residual asset risks</h2><div id="finalAssets"></div></article><article class="panel"><h2>Guided objectives and debrief</h2><div id="debrief"></div></article></div>
+      </div>
+    </section>
+
+    <section id="compare" class="view">
+      <div class="page-head"><div><p class="eyebrow">Alternative futures</p><h1>Scenario comparison</h1><p>Compare trade-offs across up to four locally saved strategies. No player identity is collected or sent.</p></div><button class="secondary" id="clearSaved">Clear saved scenarios</button></div>
+      <div id="savedScenarios" class="saved-grid"></div>
+      <div id="comparisonResult" class="panel"><div class="empty-state"><b>Save at least two scenarios</b><p>Run a scenario, save it, adjust the plan and run again.</p></div></div>
+    </section>
+
+    <section id="learn" class="view">
+      <div class="page-head"><div><p class="eyebrow">IAM and ISO line of sight</p><h1>Why the game behaves this way</h1><p>Learning explanations connect organisational value to decisions, lifecycle delivery, information, risk and outcomes.</p></div></div>
+      <div class="learning-grid"><article class="panel"><h2>Line of sight</h2><ol class="line-sight"><li><b>Stakeholder value</b><span>Service, customers, environment, finance and compliance.</span></li><li><b>Objectives and guardrails</b><span>Adjustable policies operate inside non-adjustable statutory proxies.</span></li><li><b>Information and uncertainty</b><span>Estimated condition improves through inspection.</span></li><li><b>Lifecycle decisions</b><span>Maintain, refurbish, replace or accept/defer risk.</span></li><li><b>Measured consequences</b><span>Failures, expenditure, bills, pollution, debt and value.</span></li></ol></article><article class="panel"><h2>Decision lessons</h2><div class="lesson"><b>Inspection is not repair</b><p>It reduces uncertainty and can change priorities, but does not remove underlying deterioration.</p></div><div class="lesson"><b>Lowest cost is not highest value</b><p>Deferred work can protect near-term cash while increasing failure, customer and environmental exposure.</p></div><div class="lesson"><b>Requirements are not all adjustable</b><p>Operating policies can be explored; statutory duties cannot be switched off by the player.</p></div><div class="lesson"><b>Optimisation needs judgement</b><p>The model makes trade-offs visible but does not produce a real-world optimal plan.</p></div></article></div>
+      <article class="panel limitations"><h2>Model boundaries</h2><ul id="limitations"></ul></article>
+    </section>
+  </main>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
+

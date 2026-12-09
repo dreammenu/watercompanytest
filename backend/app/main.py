@@ -1,67 +1,136 @@
 from datetime import datetime, timezone
 from pathlib import Path
+
 import httpx
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
-from .models import ScenarioRequest
-from .seed import ASSETS, COMPANY, CUSTOMER, EA_FALLBACK_STATIONS, FINANCE
-from .services import evaluate
 
-app=FastAPI(title="South Weald Water API",version="0.1.0",description="Virtual water company asset management sandbox")
-app.add_middleware(CORSMiddleware,allow_origins=["http://localhost:5173","http://127.0.0.1:5173"],allow_methods=["*"],allow_headers=["*"])
+from .models import ComparisonRequest, SimulationRequest
+from .seed import ASSETS, CHALLENGES, COMPANY, EVENT_CATALOG, MODEL_LIMITATIONS, REQUIREMENTS
+from .simulator import compare, simulate
+
+
+app = FastAPI(
+    title="South Weald Water Simulator API",
+    version="0.7.0",
+    description="Synthetic water-company asset-management learning simulator; not a calibrated operational digital twin.",
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 
 @app.get("/api/health")
-def health(): return {"status":"ok","version":"0.1.0","time":datetime.now(timezone.utc).isoformat()}
-@app.get("/api/company")
-def company(): return COMPANY
-@app.get("/api/assets")
-def assets(asset_type:str|None=None,status:str|None=None):
-    rows=[a for a in ASSETS if (not asset_type or a["asset_type"]==asset_type) and (not status or a["status"]==status)]
-    return {"items":rows,"count":len(rows),"source_type":"simulated"}
-@app.get("/api/assets/geojson")
-def assets_geojson(): return {"type":"FeatureCollection","features":[{"type":"Feature","geometry":a["geometry"],"properties":{k:v for k,v in a.items() if k!="geometry"}} for a in ASSETS]}
-@app.get("/api/assets/{asset_id}")
-def asset(asset_id:str):
-    found=next((a for a in ASSETS if a["id"]==asset_id),None)
-    if not found: raise HTTPException(404,"Asset not found")
-    return found
-@app.get("/api/finance/baseline")
-def finance(): return FINANCE
-@app.get("/api/customers/baseline")
-def customers(): return CUSTOMER
-@app.get("/api/environment/stations")
-async def environment_stations(lat:float=Query(51.05),long:float=Query(0.62),dist:int=Query(70,ge=1,le=100)):
-    url="https://environment.data.gov.uk/flood-monitoring/id/stations"
-    try:
-        async with httpx.AsyncClient(timeout=12,headers={"User-Agent":"South-Weald-Water-Sandbox/0.1"}) as client:
-            response=await client.get(url,params={"lat":lat,"long":long,"dist":dist}); response.raise_for_status(); items=response.json().get("items",[])
-        stations=[{"stationReference":x.get("stationReference"),"label":x.get("label"),"lat":x.get("lat"),"long":x.get("long"),"riverName":x.get("riverName"),"town":x.get("town"),"source_type":"real","is_cached_example":False} for x in items if x.get("lat") and x.get("long")][:150]
-        return {"items":stations,"count":len(stations),"live":True,"source_type":"real","upstream":url}
-    except Exception as exc:
-        return {"items":EA_FALLBACK_STATIONS,"count":len(EA_FALLBACK_STATIONS),"live":False,"source_type":"real","warning":"Live Environment Agency service unavailable; labelled fallback metadata is shown.","detail":str(exc)[:160],"upstream":url}
-@app.post("/api/scenarios/evaluate")
-def scenario(req:ScenarioRequest): return evaluate(req)
-@app.get("/api/governance/requirements")
-def requirements():
-    from .seed import REQUIREMENTS
-    return {"items":REQUIREMENTS,"disclaimer":"Derived design requirements, not a certification or compliance assessment. ISO 55000:2014 is an overview/principles/terminology document; ISO 55001 contains requirements."}
-@app.get("/api/governance/data-dictionary")
-def data_dictionary():
-    from .seed import DATA_DICTIONARY
-    return {"items":DATA_DICTIONARY}
-@app.get("/api/governance/regulatory-register")
-def regulatory_register():
-    from .seed import REGULATORY_REGISTER
-    return {"items":REGULATORY_REGISTER,"disclaimer":"Illustrative register only. Applicability and legal obligations require current specialist verification."}
+def health():
+    return {
+        "status": "ok",
+        "version": "0.7.0",
+        "time": datetime.now(timezone.utc).isoformat(),
+        "model_status": COMPANY["model_status"],
+    }
 
-static_dir=Path(__file__).resolve().parents[2]/"public"
+
+@app.get("/api/config")
+def config():
+    return {
+        "company": COMPANY,
+        "challenges": CHALLENGES,
+        "events": EVENT_CATALOG,
+        "requirements": REQUIREMENTS,
+        "model_limitations": MODEL_LIMITATIONS,
+        "asset_count": len(ASSETS),
+    }
+
+
+@app.get("/api/assets")
+def assets(
+    asset_type: str | None = None,
+    system: str | None = None,
+    limit: int = Query(default=141, ge=1, le=141),
+):
+    raw_rows = [
+        asset for asset in ASSETS
+        if (not asset_type or asset["asset_type"] == asset_type)
+        and (not system or asset["system"] == system)
+    ][:limit]
+    rows = [
+        {
+            **{key: value for key, value in item.items() if key != "condition"},
+            "condition_revealed": False,
+            "condition_note": "Estimated condition includes synthetic uncertainty; inspect to reveal true condition in the debrief.",
+        }
+        for item in raw_rows
+    ]
+    return {"items": rows, "count": len(rows), "total": len(ASSETS), "source_type": "simulated"}
+
+
+@app.get("/api/assets/{asset_id}")
+def asset(asset_id: str):
+    found = next((item for item in ASSETS if item["id"] == asset_id), None)
+    if not found:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    return found
+
+
+@app.post("/api/simulate")
+def run_simulation(request: SimulationRequest):
+    try:
+        return simulate(request)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/compare")
+def compare_scenarios(request: ComparisonRequest):
+    try:
+        return compare(request.scenarios)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/environment/stations")
+async def environment_stations(
+    lat: float = Query(51.05),
+    long: float = Query(0.62),
+    dist: int = Query(70, ge=1, le=100),
+):
+    url = "https://environment.data.gov.uk/flood-monitoring/id/stations"
+    try:
+        async with httpx.AsyncClient(timeout=9, headers={"User-Agent": "South-Weald-Water-Simulator/0.7"}) as client:
+            response = await client.get(url, params={"lat": lat, "long": long, "dist": dist})
+            response.raise_for_status()
+            raw = response.json().get("items", [])
+        items = [
+            {
+                "stationReference": item.get("stationReference"),
+                "label": item.get("label"),
+                "lat": item.get("lat"),
+                "long": item.get("long"),
+                "riverName": item.get("riverName"),
+                "town": item.get("town"),
+                "source_type": "real",
+            }
+            for item in raw if item.get("lat") is not None and item.get("long") is not None
+        ][:100]
+        return {"items": items, "count": len(items), "live": True, "source_type": "real", "usage": "Context only; not used to calibrate the simulation."}
+    except Exception as exc:
+        return {
+            "items": [], "count": 0, "live": False, "source_type": "real",
+            "warning": "Environment Agency feed unavailable. Simulation remains synthetic and independent.",
+            "detail": str(exc)[:140], "usage": "Context only; not used to calibrate the simulation.",
+        }
+
+
+static_dir = Path(__file__).resolve().parents[2] / "public"
 if static_dir.exists():
-    assets_dir=static_dir/"assets"
-    if assets_dir.exists(): app.mount("/assets",StaticFiles(directory=assets_dir),name="static-assets")
     @app.get("/{full_path:path}")
-    def spa(full_path:str):
-        target=static_dir/full_path
-        if target.is_file(): return FileResponse(target)
-        return FileResponse(static_dir/"index.html")
+    def spa(full_path: str):
+        target = static_dir / full_path
+        if target.is_file():
+            return FileResponse(target)
+        return FileResponse(static_dir / "index.html")
+
