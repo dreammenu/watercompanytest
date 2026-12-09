@@ -1264,3 +1264,121 @@ def framework():
 
 # The top-level variable 'app' is the ASGI entrypoint.
 # Vercel detects this FastAPI application automatically.
+# ============================================================
+# VIRTUAL WATER COMPANY SIMULATION API
+# Version 0.6
+# ============================================================
+
+from api.simulation import WaterCompanySimulator
+from pydantic import BaseModel, Field
+
+
+class SimulationRunRequest(BaseModel):
+
+    years: int = Field(
+        default=10,
+        ge=1,
+        le=50
+    )
+
+    maintenance_multiplier: float = Field(
+        default=1.0,
+        ge=0,
+        le=3
+    )
+
+    investment_multiplier: float = Field(
+        default=1.0,
+        ge=0,
+        le=5
+    )
+
+    population_growth: float = Field(
+        default=0.0065,
+        ge=-0.05,
+        le=0.10
+    )
+
+
+@app.get("/api/game/start")
+def start_game():
+
+    simulator = WaterCompanySimulator()
+
+    return {
+        "status": "ready",
+        "mode": "open_sandbox",
+        "state": simulator.get_state(),
+        "history": simulator.get_history(),
+        "data_source": "simulated"
+    }
+
+
+@app.post("/api/game/run")
+def run_game(request: SimulationRunRequest):
+
+    simulator = WaterCompanySimulator()
+
+    results = simulator.run(
+        years=request.years,
+        maintenance_multiplier=(
+            request.maintenance_multiplier
+        ),
+        investment_multiplier=(
+            request.investment_multiplier
+        ),
+        population_growth=(
+            request.population_growth
+        )
+    )
+
+    return {
+        "status": "completed",
+        "years_simulated": request.years,
+        "starting_year": 2026,
+        "ending_year": simulator.state.year,
+        "final_state": simulator.get_state(),
+        "history": simulator.get_history(),
+        "annual_results": results,
+        "assumptions": request.model_dump(),
+        "model": "deterministic educational simulation",
+        "data_source": "simulated"
+    }
+
+
+@app.get("/api/game/challenges")
+def game_challenges():
+
+    return {
+        "mode": "guided",
+        "challenges": [
+            {
+                "id": "ageing_infrastructure",
+                "name": "Managing Ageing Infrastructure",
+                "description": (
+                    "Manage asset deterioration and "
+                    "investment over 25 years."
+                ),
+                "duration_years": 25,
+                "objectives": [
+                    "Control asset risk",
+                    "Maintain customer satisfaction",
+                    "Protect financial sustainability"
+                ]
+            },
+            {
+                "id": "investment_constraints",
+                "name": "Investment Under Pressure",
+                "description": (
+                    "Balance reduced investment "
+                    "against long-term asset risk."
+                ),
+                "duration_years": 10,
+                "objectives": [
+                    "Manage constrained budgets",
+                    "Minimise deterioration",
+                    "Maintain service performance"
+                ]
+            }
+        ]
+    }
