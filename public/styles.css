@@ -1,0 +1,439 @@
+/* SOUTH WEALD WATER - APPLICATION STYLES */
+
+:root {
+  --navy: #102a43;
+  --navy-light: #173b59;
+  --blue: #087eaa;
+  --background: #eef4f8;
+  --white: #ffffff;
+  --text: #203548;
+  --muted: #64748b;
+  --border: #dce5eb;
+  --green: #16835b;
+  --amber: #d99100;
+  --red: #dc3545;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font-family: Arial, Helvetica, sans-serif;
+  line-height: 1.5;
+}
+
+header {
+  background: var(--navy);
+  color: white;
+  padding: 22px 30px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+
+.logo {
+  background: var(--blue);
+  color: white;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  font-weight: bold;
+}
+
+header small {
+  color: #b8d3e5;
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: var(--navy-light);
+  padding: 12px 30px;
+}
+
+button {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+nav button {
+  background: transparent;
+  color: white;
+  border: 1px solid #6b8ca3;
+  border-radius: 6px;
+  padding: 11px 18px;
+  font-weight: 600;
+}
+
+nav button:hover,
+nav button.active {
+  background: var(--blue);
+  border-color: var(--blue);
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 3px solid #f4b942;
+  outline-offset: 2px;
+}
+
+/* PAGE NAVIGATION */
+
+.view {
+  display: none;
+}
+
+.view.active {
+  display: block;
+}
+
+main {
+  max-width: 1450px;
+  margin: auto;
+  padding: 30px;
+}
+
+/* HEADINGS */
+
+h1, h2, h3 {
+  color: var(--navy);
+  margin-top: 0;
+}
+
+.hero {
+  background: linear-gradient(
+    120deg,
+    #102a43,
+    #087eaa
+  );
+  color: white;
+  border-radius: 14px;
+  padding: 35px;
+  margin-bottom: 25px;
+}
+
+.hero h1,
+.hero h2 {
+  color: white;
+}
+
+.eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  font-size: 12px;
+  font-weight: bold;
+  color: var(--blue);
+}
+
+.hero .eyebrow {
+  color: #b9e7ff;
+}
+
+/* CARDS */
+
+.card,
+.kpi,
+.panel {
+  background: white;
+  border-radius: 12px;
+  padding: 22px;
+  border: 1px solid var(--border);
+  box-shadow: 0 3px 12px rgba(0,0,0,0.05);
+}
+
+.card {
+  margin-bottom: 20px;
+}
+
+.kpi-grid,
+.score-grid,
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(180px, 1fr)
+  );
+  gap: 16px;
+  margin: 20px 0;
+}
+
+.kpi strong {
+  display: block;
+  font-size: 27px;
+  color: var(--navy);
+  margin: 12px 0;
+}
+
+.kpi small {
+  color: var(--muted);
+}
+
+.kpi-top,
+.card-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.metric-grid > div,
+.score-grid > div {
+  background: #f4f8fb;
+  padding: 15px;
+  border-radius: 8px;
+}
+
+.metric-grid span,
+.score-grid span {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.metric-grid b,
+.score-grid b {
+  display: block;
+  font-size: 20px;
+  margin-top: 6px;
+}
+
+/* SOURCE LABELS */
+
+.source {
+  display: inline-block;
+  padding: 4px 9px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: bold;
+  margin-right: 4px;
+}
+
+.source.simulated {
+  background: #e8efff;
+  color: #3159a5;
+}
+
+.source.calculated {
+  background: #e5f6eb;
+  color: #16835b;
+}
+
+.source.real {
+  background: #fff2d6;
+  color: #966000;
+}
+
+/* ASSET MAP */
+
+#assetMap {
+  width: 100%;
+  height: 550px;
+  min-height: 350px;
+  background: #dce8ee;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.map-layout,
+.asset-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+  gap: 20px;
+}
+
+.map-wrap,
+.map-panel {
+  min-width: 0;
+}
+
+.marker-dot {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid white;
+  background: var(--green);
+  box-shadow: 0 1px 5px #0005;
+  cursor: pointer;
+}
+
+.marker-dot.warning {
+  background: var(--amber);
+}
+
+.marker-dot.critical {
+  background: var(--red);
+}
+
+/* ASSET RISK */
+
+.risk-item {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  background: white;
+  border: 1px solid var(--border);
+  padding: 14px;
+  border-radius: 8px;
+  margin-bottom: 8px;
+  text-align: left;
+}
+
+.risk-item:hover {
+  background: #eef8fc;
+}
+
+.risk-item small {
+  display: block;
+  color: var(--muted);
+}
+
+.critical {
+  color: var(--red);
+}
+
+.warning {
+  color: var(--amber);
+}
+
+.good {
+  color: var(--green);
+}
+
+/* BUTTONS */
+
+.primary {
+  background: var(--blue);
+  color: white;
+  border: none;
+  border-radius: 7px;
+  padding: 12px 18px;
+  font-weight: bold;
+}
+
+.primary:hover {
+  background: #066588;
+}
+
+.wide {
+  width: 100%;
+  margin-top: 15px;
+}
+
+/* INVESTMENT SANDBOX */
+
+.portfolio-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px;
+  background: #f4f8fb;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+
+.portfolio-item span {
+  flex: 1;
+  min-width: 180px;
+}
+
+.portfolio-item small {
+  display: block;
+  color: var(--muted);
+}
+
+input,
+select {
+  padding: 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  max-width: 100%;
+}
+
+input[type="number"] {
+  width: 120px;
+}
+
+.remove {
+  background: #fff0f0;
+  border: 1px solid #efcaca;
+  color: #a52222;
+  border-radius: 6px;
+  padding: 10px;
+}
+
+/* GOVERNANCE */
+
+.req-row {
+  display: grid;
+  grid-template-columns: 80px 1fr 2fr auto;
+  gap: 15px;
+  padding: 15px;
+  border-bottom: 1px solid var(--border);
+  align-items: center;
+}
+
+.req-row small {
+  display: block;
+  color: var(--muted);
+}
+
+details {
+  background: #f4f8fb;
+  padding: 15px;
+  border-radius: 8px;
+  margin-bottom: 10px;
+}
+
+summary {
+  cursor: pointer;
+  font-weight: bold;
+}
+
+.method {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 15px;
+}
+
+footer {
+  padding: 25px;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* RESPONSIVE */
+
+@media (max-width: 850px) {
+  .map-layout,
+  .asset-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .req-row {
+    grid-template-columns: 1fr;
+  }
+
+  main {
+    padding: 15px;
+  }
+
+  #assetMap {
+    height: 400px;
+  }
+}
