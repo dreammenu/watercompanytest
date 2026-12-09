@@ -1,205 +1,342 @@
-from fastapi import FastAPI, Query
-from fastapi.middleware.cors import CORSMiddleware
-from datetime import datetime, timezone
-import random
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>South Weald Water | Asset Management Sandbox</title>
 
-app = FastAPI(
-    title="South Weald Water Sandbox",
-    version="0.2.0"
-)
+<link
+  rel="stylesheet"
+  href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+/>
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["GET"],
-    allow_headers=["*"]
-)
+<style>
+:root {
+  --navy:#102a43;
+  --blue:#087eaa;
+  --light:#eef5f9;
+  --green:#16835b;
+  --red:#dc3545;
+  --amber:#e5a100;
+}
 
-ASSET_TYPES = [
-    "Water Treatment Works",
-    "Wastewater Treatment Works",
-    "Water Pumping Station",
-    "Wastewater Pumping Station",
-    "Reservoir",
-    "Service Reservoir"
-]
+* { box-sizing:border-box; }
 
-LOCATIONS = [
-    ("Maidstone", 51.272, 0.529),
-    ("Canterbury", 51.280, 1.078),
-    ("Ashford", 51.146, 0.875),
-    ("Tunbridge Wells", 51.132, 0.263),
-    ("Sevenoaks", 51.272, 0.193),
-    ("Hastings", 50.855, 0.573),
-    ("Eastbourne", 50.768, 0.290),
-    ("Brighton", 50.822, -0.137),
-    ("Lewes", 50.873, 0.009),
-    ("Crawley", 51.109, -0.187)
-]
+body {
+  margin:0;
+  font-family:Arial,sans-serif;
+  background:var(--light);
+  color:var(--navy);
+}
 
-random.seed(55000)
+header {
+  background:var(--navy);
+  color:white;
+  padding:22px;
+}
 
-ASSETS = []
+header h1 { margin:0 0 8px; }
 
-for i in range(141):
+nav {
+  background:#173b59;
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  padding:12px;
+}
 
-    location = LOCATIONS[i % len(LOCATIONS)]
-    asset_type = ASSET_TYPES[i % len(ASSET_TYPES)]
+button {
+  cursor:pointer;
+  border-radius:6px;
+  padding:10px 14px;
+  border:1px solid #aaa;
+}
 
-    age = random.randint(1, 75)
-    condition = max(
-        1,
-        min(5, round(1 + age / 20))
-    )
+nav button {
+  background:transparent;
+  color:white;
+  border-color:#7192a8;
+}
 
-    criticality = random.randint(1, 5)
+nav button:hover,nav button.active {
+  background:#087eaa;
+}
 
-    failure_probability = min(
-        0.95,
-        0.005 * age * condition
-    )
+button:focus-visible,input:focus-visible {
+  outline:3px solid orange;
+  outline-offset:2px;
+}
 
-    replacement_cost = random.randint(
-        250000,
-        15000000
-    )
+main {
+  max-width:1400px;
+  margin:auto;
+  padding:24px;
+}
 
-    risk_score = round(
-        failure_probability * criticality,
-        3
-    )
+.cards {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+  gap:16px;
+}
 
-    ASSETS.append({
-        "id": f"SWW-{i+1:04d}",
-        "name": f"{location[0]} {asset_type} {i+1}",
-        "type": asset_type,
-        "location": location[0],
-        "latitude": location[1] + random.uniform(-0.04, 0.04),
-        "longitude": location[2] + random.uniform(-0.04, 0.04),
-        "age": age,
-        "condition": condition,
-        "criticality": criticality,
-        "failure_probability": round(failure_probability, 3),
-        "replacement_cost": replacement_cost,
-        "risk_score": risk_score,
-        "data_source": "simulated"
-    })
+.card,.panel {
+  background:white;
+  padding:20px;
+  border-radius:10px;
+  box-shadow:0 2px 8px #00000012;
+}
 
+.card h3 {
+  font-size:14px;
+  color:#557086;
+}
 
-@app.get("/")
-def home():
-    return {
-        "company": "South Weald Water",
-        "version": "0.2.0",
-        "status": "running"
-    }
+.card strong { font-size:25px; }
 
+.panel { margin-top:20px; }
 
-@app.get("/api/health")
-def health():
-    return {
-        "status": "healthy",
-        "assets_loaded": len(ASSETS),
-        "timestamp": datetime.now(timezone.utc).isoformat()
-    }
+#map {
+  height:520px;
+  width:100%;
+  border-radius:8px;
+}
 
+.asset-layout {
+  display:grid;
+  grid-template-columns:minmax(0,2fr) minmax(260px,1fr);
+  gap:20px;
+}
 
-@app.get("/api/company")
-def company():
-    return {
-        "name": "South Weald Water",
-        "region": "Kent and Sussex",
-        "type": "Integrated Water and Wastewater",
-        "asset_count": len(ASSETS),
-        "data_type": "simulated"
-    }
+@media(max-width:800px) {
+  .asset-layout { grid-template-columns:1fr; }
+  #map { height:380px; }
+}
 
+input,select {
+  padding:10px;
+  border:1px solid #bbb;
+  border-radius:6px;
+  max-width:100%;
+}
 
-@app.get("/api/assets")
-def get_assets():
-    return {
-        "total": len(ASSETS),
-        "assets": ASSETS
-    }
+input[type=number] { width:180px; }
 
+.action {
+  background:var(--blue);
+  color:white;
+  border:none;
+}
 
-@app.get("/api/assets/{asset_id}")
-def get_asset(asset_id: str):
-    for asset in ASSETS:
-        if asset["id"] == asset_id:
-            return asset
+.status {
+  color:var(--green);
+  font-weight:bold;
+}
 
-    return {"error": "Asset not found"}
+.muted { color:#64748b; }
 
+table {
+  width:100%;
+  border-collapse:collapse;
+  font-size:14px;
+}
 
-@app.get("/api/portfolio")
-def portfolio():
+th,td {
+  text-align:left;
+  padding:10px;
+  border-bottom:1px solid #ddd;
+}
 
-    total_value = sum(
-        asset["replacement_cost"]
-        for asset in ASSETS
-    )
+tr:hover { background:#f1f5f9; }
 
-    high_risk = sum(
-        1 for asset in ASSETS
-        if asset["risk_score"] >= 1.5
-    )
+.table-wrap { overflow-x:auto; }
 
-    average_condition = sum(
-        asset["condition"]
-        for asset in ASSETS
-    ) / len(ASSETS)
+.risk-high { color:var(--red);font-weight:bold; }
+.risk-medium { color:#a36a00;font-weight:bold; }
+.risk-low { color:var(--green);font-weight:bold; }
 
-    return {
-        "total_assets": len(ASSETS),
-        "replacement_value": total_value,
-        "high_risk_assets": high_risk,
-        "average_condition": round(average_condition, 2)
-    }
+.result {
+  background:#eef8fc;
+  padding:20px;
+  margin-top:20px;
+  border-radius:8px;
+}
 
+.error {
+  background:#fff0f0;
+  padding:12px;
+  border-radius:6px;
+  color:#9b2020;
+}
 
-@app.get("/api/scenarios")
-def scenarios():
-    return {
-        "available_scenarios": [
-            "Drought",
-            "Asset Failure",
-            "Population Growth",
-            "Investment Optimisation",
-            "Climate Change"
-        ],
-        "status": "scenario catalogue available"
-    }
+footer {
+  text-align:center;
+  padding:20px;
+  color:#64748b;
+}
 
+</style>
+</head>
 
-@app.get("/api/simulate")
-def simulate(
-    years: int = Query(default=10, ge=1, le=50),
-    investment: float = Query(default=10000000, ge=0)
-):
+<body>
 
-    baseline_risk = sum(
-        asset["risk_score"]
-        for asset in ASSETS
-    )
+<header>
+  <h1>South Weald Water</h1>
+  <p>Virtual Water Company | Asset Management Sandbox</p>
+  <small>Kent & Sussex | Simulated Infrastructure</small>
+</header>
 
-    deterioration = 1 + (years * 0.025)
+<nav id="navigation">
+  <button data-page="overview">Overview</button>
+  <button data-page="assets">Asset Explorer</button>
+  <button data-page="investment">Investment Sandbox</button>
+  <button data-page="finance">Finance</button>
+  <button data-page="standards">IAM & ISO 55000</button>
+</nav>
 
-    investment_effect = min(
-        0.8,
-        investment / 100000000
-    )
+<main id="content" aria-live="polite"></main>
 
-    future_risk = (
-        baseline_risk
-        * deterioration
-        * (1 - investment_effect)
-    )
+<footer>
+  South Weald Water | Educational Simulation Environment
+</footer>
 
-    return {
-        "simulation_years": years,
-        "investment": investment,
-        "baseline_risk": round(baseline_risk, 2),
-        "future_risk": round(future_risk, 2),
-        "risk_change": round(
-  
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<script>
+const content = document.getElementById("content");
+
+let ASSETS = [];
+let PORTFOLIO = {};
+let map = null;
+let markers = [];
+let selectedAssetId = null;
+
+const money = value =>
+  new Intl.NumberFormat("en-GB",{
+    style:"currency",
+    currency:"GBP",
+    maximumFractionDigits:0
+  }).format(value || 0);
+
+const number = value =>
+  new Intl.NumberFormat("en-GB").format(value || 0);
+
+function riskClass(score) {
+  if(score >= 1.5) return "risk-high";
+  if(score >= 0.6) return "risk-medium";
+  return "risk-low";
+}
+
+function riskLabel(score) {
+  if(score >= 1.5) return "High";
+  if(score >= 0.6) return "Medium";
+  return "Low";
+}
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g,c=>({
+    "&":"&amp;",
+    "<":"&lt;",
+    ">":"&gt;",
+    '"':"&quot;",
+    "'":"&#39;"
+  })[c]);
+}
+
+async function api(endpoint) {
+  const response = await fetch(endpoint);
+
+  if(!response.ok) {
+    throw new Error("API error: " + response.status);
+  }
+
+  return response.json();
+}
+
+async function loadData() {
+  try {
+    const [assets,portfolio] = await Promise.all([
+      api("/api/assets"),
+      api("/api/portfolio")
+    ]);
+
+    ASSETS = assets.assets || [];
+    PORTFOLIO = portfolio;
+    return true;
+  } catch(error) {
+    content.innerHTML =
+      `<div class="error">
+        Unable to load the asset management API.
+        ${escapeHTML(error.message)}
+      </div>`;
+    return false;
+  }
+}
+
+function setActive(page) {
+  document.querySelectorAll("nav button").forEach(button=>{
+    button.classList.toggle(
+      "active",
+      button.dataset.page === page
+    );
+  });
+}
+
+async function showPage(page) {
+  setActive(page);
+
+  if(map) {
+    map.remove();
+    map = null;
+  }
+
+  if(page === "overview") return showOverview();
+  if(page === "assets") return showAssets();
+  if(page === "investment") return showInvestment();
+  if(page === "finance") return showFinance();
+  if(page === "standards") return showStandards();
+}
+
+async function showOverview() {
+  content.innerHTML = "<h2>Loading company overview...</h2>";
+
+  if(!await loadData()) return;
+
+  content.innerHTML = `
+    <h2>Company Overview</h2>
+
+    <div class="cards">
+      <div class="card">
+        <h3>Total Assets</h3>
+        <strong>${number(PORTFOLIO.total_assets)}</strong>
+      </div>
+
+      <div class="card">
+        <h3>Portfolio Replacement Value</h3>
+        <strong>${money(PORTFOLIO.replacement_value)}</strong>
+      </div>
+
+      <div class="card">
+        <h3>High-Risk Assets</h3>
+        <strong class="risk-high">
+          ${number(PORTFOLIO.high_risk_assets)}
+        </strong>
+      </div>
+
+      <div class="card">
+        <h3>Average Condition</h3>
+        <strong>${PORTFOLIO.average_condition}/5</strong>
+      </div>
+    </div>
+
+    <section class="panel">
+      <h2>Welcome to South Weald Water</h2>
+
+      <p>
+        Explore a simulated integrated water and wastewater
+        utility operating across Kent and Sussex.
+      </p>
+
+      <p>
+        The platform allows you to investigate asset condition,
+        criticality, failure probability, investment decisions
+        and
