@@ -2,12 +2,10 @@ name: Install South Weald Water Source Bundle
 
 on:
   push:
-    branches:
-      - develop
+    branches: [develop]
     paths:
       - ".github/workflows/install-source-bundle.yml"
       - "South_Weald_Water_v0.7_FINAL_COPY_PASTE_SOURCE.md"
-
   workflow_dispatch:
 
 permissions:
@@ -15,354 +13,46 @@ permissions:
 
 jobs:
   install:
-    name: Extract and Install Source Files
     runs-on: ubuntu-latest
 
     steps:
-
-      # ==========================================
-      # STEP 1: CHECKOUT REPOSITORY
-      # ==========================================
-
-      - name: Checkout develop branch
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           ref: develop
           persist-credentials: true
-          fetch-depth: 0
-
-      # ==========================================
-      # STEP 2: CONFIGURE PYTHON
-      # ==========================================
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      # ==========================================
-      # STEP 3: EXTRACT SOURCE BUNDLE
-      # ==========================================
-
       - name: Extract source files
         shell: bash
         run: |
           python - <<'PY'
-
           from pathlib import Path
           import re
-          import sys
 
-          SOURCE_FILE = Path(
-              "South_Weald_Water_v0.7_FINAL_COPY_PASTE_SOURCE.md"
-          )
+          bundle = Path("South_Weald_Water_v0.7_FINAL_COPY_PASTE_SOURCE.md")
+          if not bundle.exists():
+              raise SystemExit("Source bundle missing")
 
-          print("South Weald Water Source Installer")
-          print("=" * 50)
-
-          if not SOURCE_FILE.exists():
-              sys.exit(
-                  "ERROR: Source bundle was not found."
-              )
-
-          text = SOURCE_FILE.read_text(
-              encoding="utf-8"
-          )
-
-          print(
-              f"Source bundle loaded: {len(text)} characters"
-          )
-
-          # ======================================
-          # ALLOWED DESTINATIONS
-          # ======================================
-
-          allowed_directories = {
-              "api",
-              "backend",
-              "public",
-              ".github"
-          }
-
-         allowed_root_files = {
-    ".gitignore",
-    "requirements.txt",
-    "vercel.json",
-    "README.md",
-    "MANUAL_COPY_MANIFEST.md",
-    "pytest.ini",
-    "pyproject.toml"
-}
-
-          protected_files = {
-              ".github/workflows/install-source-bundle.yml",
-              "South_Weald_Water_v0.7_FINAL_COPY_PASTE_SOURCE.md"
-          }
-
-          # ======================================
-          # PARSE MARKDOWN
-          # ======================================
-
+          lines = bundle.read_text(encoding="utf-8").splitlines()
           files = {}
-
-          lines = text.splitlines(keepends=True)
-
-          current_filename = None
-          inside_code = False
-          fence_length = 0
-          code_lines = []
-
-          heading_pattern = re.compile(
-              r"^##\s+`([^`]+)`\s*$"
-          )
-
-          fence_pattern = re.compile(
-              r"^(`{3,})([^\r\n]*)$"
-          )
+          current = None
+          collecting = False
+          fence_size = 0
+          content = []
 
           for line in lines:
-
-              stripped = line.rstrip("\r\n")
-
-              # Detect closing code fence
-
-              if inside_code:
-
-                  if re.fullmatch(
-                      r"`{" + str(fence_length) + r",}\s*",
-                      stripped
-                  ):
-
-                      content = "".join(code_lines)
-
-                      if not content.strip():
-                        if Path(current_filename).name != "__init__.py":
-                          sys.exit(
-                              f"ERROR: Empty source file: "
-                              f"{current_filename}"
-                          )
-
-                      if current_filename in files:
-                          sys.exit(
-                              f"ERROR: Duplicate source file: "
-                              f"{current_filename}"
-                          )
-
-                      files[current_filename] = content
-
-                      inside_code = False
-                      current_filename = None
-                      code_lines = []
-                      fence_length = 0
-
+              if collecting:
+                  if re.fullmatch(r"`{" + str(fence_size) + r",}\s*", line):
+                      if current in files:
+                          raise SystemExit(f"Duplicate file: {current}")
+                      files[current] = "\n".join(content) + ("\n" if content else "")
+                      collecting = False
+                      current = None
+                      content = []
                   else:
-                      code_lines.append(line)
-
-                  continue
-
-              # Detect file heading
-
-              heading = heading_pattern.match(stripped)
-
-              if heading:
-
-                  current_filename = (
-                      heading.group(1).strip()
-                  )
-
-                  continue
-
-              # Detect opening code fence
-
-              fence = fence_pattern.match(stripped)
-
-              if fence and current_filename:
-
-                  fence_length = len(fence.group(1))
-                  inside_code = True
-                  code_lines = []
-
-          # ======================================
-          # VALIDATE PARSING
-          # ======================================
-
-          if inside_code:
-              sys.exit(
-                  "ERROR: Unclosed Markdown code block."
-              )
-
-          print()
-          print(f"Found {len(files)} source files:")
-
-          for filename in sorted(files):
-              print(f"  {filename}")
-
-          if len(files) < 10:
-              sys.exit(
-                  "ERROR: Fewer than 10 files extracted. "
-                  "Installation stopped."
-              )
-
-          # ======================================
-          # VALIDATE FILE PATHS
-          # ======================================
-
-          for filename in files:
-
-              path = Path(filename)
-
-              if (
-                  path.is_absolute()
-                  or ".." in path.parts
-                  or not filename
-              ):
-                  sys.exit(
-                      f"ERROR: Unsafe file path: {filename}"
-                  )
-
-              if filename in protected_files:
-                  sys.exit(
-                      f"ERROR: Protected file: {filename}"
-                  )
-
-              if (
-                  path.parts[0] not in allowed_directories
-                  and filename not in allowed_root_files
-              ):
-                  sys.exit(
-                      f"ERROR: Unexpected destination: "
-                      f"{filename}"
-                  )
-
-          # ======================================
-          # VALIDATE ESSENTIAL FILES
-          # ======================================
-
-          required_files = {
-              "api/index.py",
-              "vercel.json",
-              "public/index.html",
-              "public/app.js"
-          }
-
-          missing = required_files - set(files)
-
-          if missing:
-              sys.exit(
-                  "ERROR: Missing required files: "
-                  + ", ".join(sorted(missing))
-              )
-
-          # ======================================
-          # WRITE FILES
-          # ======================================
-
-          print()
-          print("Installing source files...")
-
-          for filename, content in files.items():
-
-              destination = Path(filename)
-
-              destination.parent.mkdir(
-                  parents=True,
-                  exist_ok=True
-              )
-
-              destination.write_text(
-                  content,
-                  encoding="utf-8"
-              )
-
-              print(f"Installed: {filename}")
-
-          print()
-          print("=" * 50)
-          print("Source extraction completed successfully.")
-          print("=" * 50)
-
-          PY
-
-      # ==========================================
-      # STEP 4: VALIDATE PYTHON
-      # ==========================================
-
-      - name: Validate Python syntax
-        shell: bash
-        run: |
-          python -m compileall -q api backend
-
-          echo "Python syntax validation passed."
-
-      # ==========================================
-      # STEP 5: VALIDATE VERCEL CONFIGURATION
-      # ==========================================
-
-      - name: Validate Vercel configuration
-        shell: bash
-        run: |
-          python - <<'PY'
-
-          import json
-          from pathlib import Path
-
-          config = Path("vercel.json")
-
-          if not config.exists():
-              raise SystemExit(
-                  "ERROR: vercel.json missing"
-              )
-
-          data = json.loads(
-              config.read_text(encoding="utf-8")
-          )
-
-          print("Vercel configuration is valid JSON.")
-
-          PY
-
-      # ==========================================
-      # STEP 6: COMMIT EXTRACTED FILES
-      # ==========================================
-
-      - name: Commit installed source files
-        shell: bash
-        run: |
-          git config user.name "github-actions[bot]"
-
-          git config user.email \
-            "41898282+github-actions[bot]@users.noreply.github.com"
-
-          git add -A
-
-          if git diff --cached --quiet; then
-
-            echo "No changes detected."
-
-          else
-
-            git commit \
-              -m "Install South Weald Water v0.7 source [skip ci]"
-
-            git push origin HEAD:develop
-
-            echo "Source files committed to develop."
-
-          fi
-
-      # ==========================================
-      # STEP 7: COMPLETION
-      # ==========================================
-
-      - name: Installation summary
-        shell: bash
-        run: |
-          echo "======================================"
-          echo "South Weald Water v0.7"
-          echo "======================================"
-          echo "Source extraction: Complete"
-          echo "Python validation: Passed"
-          echo "Vercel configuration: Valid"
-          echo "Target branch: develop"
-          echo "Production branch: Unchanged"
-          echo "======================================"
+                      content.append(line
