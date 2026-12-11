@@ -1,35 +1,42 @@
-name: Install South Weald Water Source Bundle
+name: Install South Weald Water v0.8
 
 on:
   push:
     branches:
-      - develop
+      - main
     paths:
       - ".github/workflows/install-source-bundle.yml"
       - "scripts/install_bundle.py"
-      - "South_Weald_Water_v0.7_FINAL_COPY_PASTE_SOURCE.md"
+      - "South_Weald_Water_v0.8_COMPLETE_SOURCE.md"
+
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: south-weald-water-install
+  cancel-in-progress: false
+
 jobs:
   install:
+    name: Install v0.8 Application
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout main
         uses: actions/checkout@v4
         with:
-          ref: develop
+          ref: main
           persist-credentials: true
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: Extract source bundle
+      - name: Extract v0.8 source bundle
         run: python scripts/install_bundle.py
 
       - name: Validate Python syntax
@@ -48,18 +55,19 @@ jobs:
 
           git add -A
 
-          # Exclude workflow files from the automated commit
           git reset -q -- .github/workflows/
 
           if git diff --cached --quiet; then
             echo "No application changes to commit"
           else
-            git commit -m "Install South Weald Water v0.7 application"
-            git push origin HEAD:develop
+            git commit -m "Install South Weald Water v0.8 application"
+            git push origin HEAD:main
           fi
 
-      - name: Confirm installation
+      - name: Installation summary
         run: |
-          echo "South Weald Water installation completed"
-          echo "Target branch: develop"
-          echo "Production branch: unchanged"
+          echo "South Weald Water v0.8"
+          echo "Application installation completed"
+          echo "Target branch: main"
+          echo "Source bundle: v0.8"
+          echo "Next step: Verify Vercel production deployment"
