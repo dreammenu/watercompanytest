@@ -42,6 +42,7 @@ ALLOWED_FILES = {
     "pytest.ini",
     "pyproject.toml",
     "MANUAL_COPY_MANIFEST.md",
+    "BUILD_REPORT.md",
 }
 
 PROTECTED = {
