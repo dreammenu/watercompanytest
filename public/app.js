@@ -317,7 +317,14 @@ async function boot() {
 }
 
 $$('[data-view]').forEach((button) => button.onclick = () => show(button.dataset.view));
-$("#guidedStart").onclick = $("#guidedCard").onclick = () => $("#challengePanel").classList.remove("hidden");
+$("#guidedStart").onclick = $("#guidedCard").onclick = () => {
+  const panel = $("#challengePanel");
+  panel.classList.remove("hidden");
+  panel.scrollIntoView({
+    behavior: "smooth",
+    block: "start"
+  });
+};
 $("#closeChallenges").onclick = () => $("#challengePanel").classList.add("hidden");
 $("#sandboxStart").onclick = $("#sandboxCard").onclick = () => selectMode("sandbox");
 $("#systemFilter").onchange = renderAssets; $("#assetSearch").oninput = renderAssets;
