@@ -1,1216 +1,340 @@
-/*
- South Weald Water
- Virtual Asset Management Sandbox
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const money = (v, d = 1) => `£${Number(v || 0).toFixed(d)}m`;
+const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 
- Frontend Version: 0.4.0
- Compatible with FastAPI Backend v0.3.0
+const state = {
+  config: null,
+  assets: [],
+  filtered: [],
+  selectedAsset: null,
+  request: null,
+  result: null,
+  timelineIndex: 0,
+  saved: JSON.parse(localStorage.getItem("sww-scenarios-v07") || "[]"),
+};
 
- All asset and financial information is simulated.
-*/
+const weightDefinitions = [
+  ["service", "Reliable service"], ["customer", "Customer value"], ["environment", "Environment"],
+  ["finance", "Financial resilience"], ["compliance", "Requirements"],
+];
+const policyDefinitions = [
+  ["annual_capex_budget_m", "Annual CAPEX budget", "£m", 0, 500, 1],
+  ["annual_maintenance_budget_m", "Maintenance budget", "£m", 0, 250, 1],
+  ["compliance_budget_m", "Compliance & assurance", "£m", 0, 100, 1],
+  ["resilience_budget_pct", "CAPEX reserved for resilience", "%", 0, 50, 1],
+  ["inspection_coverage_pct", "Annual inspection coverage", "%", 0, 100, 1],
+  ["leakage_reduction_pct_pa", "Leakage reduction ambition", "% p.a.", 0, 10, 0.1],
+  ["demand_management_pct", "Demand management", "%", 0, 30, 0.5],
+  ["environmental_priority_pct", "Environmental allocation priority", "%", 0, 100, 1],
+  ["tariff_change_pct_pa", "Real tariff change", "% p.a.", -10, 20, 0.25],
+];
 
-"use strict";
-
-// ============================================================
-// DOM HELPERS
-// ============================================================
-
-const $ = selector => document.querySelector(selector);
-
-const $$ = selector =>
-    Array.from(document.querySelectorAll(selector));
-
-const money = (value, decimals = 1) =>
-    `£${Number(value || 0).toFixed(decimals)}m`;
-
-const moneyGBP = value =>
-    new Intl.NumberFormat("en-GB", {
-        style: "currency",
-        currency: "GBP",
-        maximumFractionDigits: 0
-    }).format(Number(value || 0));
-
-const escapeHTML = value =>
-    String(value ?? "").replace(/[&<>"']/g, character => ({
-        "&": "&amp;",
-        "<": "&lt;",
-        ">": "&gt;",
-        '"': "&quot;",
-        "'": "&#39;"
-    })[character]);
-
-const source = type =>
-    `<span class="source ${escapeHTML(type)}">
-        ${escapeHTML(type)}
-    </span>`;
-
-function setText(selector, value) {
-    const element = $(selector);
-    if (element) element.textContent = value;
+function defaultRequest() {
+  return {
+    name: "Strategy A", mode: "sandbox", challenge_id: null, start_year: 2026, horizon_years: 10,
+    random_seed: 55001,
+    policies: {
+      annual_capex_budget_m: 85, annual_maintenance_budget_m: 34, compliance_budget_m: 12,
+      resilience_budget_pct: 12, inspection_coverage_pct: 20, leakage_reduction_pct_pa: 1.2,
+      demand_management_pct: 5, environmental_priority_pct: 35, tariff_change_pct_pa: 0,
+      failure_response: "isolate_and_reroute",
+    },
+    value_weights: { service: 25, customer: 20, environment: 20, finance: 15, compliance: 20 },
+    interventions: [], events: [],
+  };
 }
 
-function setHTML(selector, html) {
-    const element = $(selector);
-    if (element) element.innerHTML = html;
+async function api(path, options = {}) {
+  const response = await fetch(path, options);
+  if (!response.ok) throw new Error((await response.text()).slice(0, 500));
+  return response.json();
 }
 
-// ============================================================
-// APPLICATION STATE
-// ============================================================
-
-let assets = [];
-let selected = null;
-let portfolio = [];
-
-let map = null;
-let markers = [];
-let simTimer = null;
-
-let financeData = null;
-let portfolioData = null;
-
-const START_YEAR = 2026;
-
-// ============================================================
-// API CONNECTION
-// ============================================================
-
-async function get(endpoint) {
-
-    const response = await fetch(endpoint);
-
-    if (!response.ok) {
-        throw new Error(
-            `API ${endpoint}: HTTP ${response.status}`
-        );
-    }
-
-    return response.json();
+function toast(message, error = false) {
+  const el = $("#toast");
+  el.textContent = message;
+  el.className = error ? "show error" : "show";
+  setTimeout(() => { el.className = ""; }, 2800);
 }
 
-async function optionalGet(endpoint) {
-
-    try {
-        return await get(endpoint);
-    } catch (error) {
-        console.warn(
-            "Optional API unavailable:",
-            endpoint,
-            error.message
-        );
-
-        return null;
-    }
+function show(view) {
+  $$(".view").forEach((el) => el.classList.toggle("active", el.id === view));
+  $$("#nav button").forEach((el) => el.classList.toggle("active", el.dataset.view === view));
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (view === "portfolio") renderAssets();
+  if (view === "plan") renderPlan();
+  if (view === "results") renderResults();
+  if (view === "compare") renderSaved();
 }
 
-// ============================================================
-// NAVIGATION
-// ============================================================
-
-function show(tab) {
-
-    $$(".view").forEach(view => {
-        view.classList.toggle(
-            "active",
-            view.id === tab
-        );
-    });
-
-    $$("nav button").forEach(button => {
-        button.classList.toggle(
-            "active",
-            button.dataset.tab === tab
-        );
-    });
-
-    if (tab === "map") {
-
-        if (!map) {
-            initMap();
-        }
-
-        setTimeout(() => {
-            if (map) map.resize();
-        }, 150);
-    }
+function selectMode(mode, challenge = null) {
+  state.request = defaultRequest();
+  state.request.mode = mode;
+  if (mode === "guided" && challenge) {
+    state.request.challenge_id = challenge.id;
+    state.request.name = challenge.name;
+    state.request.horizon_years = challenge.horizon_years;
+    $("#modeLabel").textContent = "Guided challenge";
+    $("#modeBrief").textContent = challenge.brief;
+  } else {
+    $("#modeLabel").textContent = "Open sandbox";
+    $("#modeBrief").textContent = "Configure a future, commit the plan and observe connected consequences.";
+  }
+  $("#scenarioName").value = state.request.name;
+  renderPlan();
+  show("plan");
 }
 
-$$("nav button").forEach(button => {
-
-    button.addEventListener("click", () => {
-        show(button.dataset.tab);
-    });
-
-});
-
-$$("[data-goto]").forEach(button => {
-
-    button.addEventListener("click", () => {
-        show(button.dataset.goto);
-    });
-
-});
-
-// ============================================================
-// ASSET DATA NORMALISATION
-// ============================================================
-
-function normaliseAsset(asset) {
-
-    const probability = Number(
-        asset.probability_of_failure ??
-        asset.failure_probability ??
-        0
-    );
-
-    const criticality = Number(
-        asset.criticality ?? 1
-    );
-
-    const riskScore = Number(
-        asset.risk_score ??
-        probability * criticality
-    );
-
-    const replacementCostM = Number(
-        asset.replacement_cost_m ??
-        (asset.replacement_cost || 0) / 1000000
-    );
-
-    const riskCostM = Number(
-        asset.risk_cost_m ??
-        probability * replacementCostM *
-        Math.max(1, criticality) / 5
-    );
-
-    let status = "good";
-
-    if (riskScore >= 1.5) {
-        status = "critical";
-    } else if (riskScore >= 0.6) {
-        status = "warning";
-    }
-
-    const longitude = Number(
-        asset.longitude ??
-        asset.geometry?.coordinates?.[0]
-    );
-
-    const latitude = Number(
-        asset.latitude ??
-        asset.geometry?.coordinates?.[1]
-    );
-
-    return {
-        ...asset,
-
-        id: asset.id,
-
-        name: asset.name,
-
-        asset_type_label:
-            asset.asset_type_label ??
-            asset.type ??
-            "Unknown asset",
-
-        condition_score:
-            asset.condition_score ??
-            asset.condition ??
-            1,
-
-        age_years:
-            asset.age_years ??
-            asset.age ??
-            0,
-
-        probability_of_failure: probability,
-
-        criticality,
-
-        risk_score: riskScore,
-
-        replacement_cost_m: replacementCostM,
-
-        risk_cost_m: riskCostM,
-
-        status,
-
-        geometry: {
-            type: "Point",
-            coordinates: [
-                longitude,
-                latitude
-            ]
-        }
-    };
+function renderChallenges() {
+  $("#challengeCards").innerHTML = state.config.challenges.map((challenge) => `
+    <article class="challenge-card">
+      <span class="tag guided">guided · ${challenge.horizon_years} rounds</span>
+      <h3>${challenge.name}</h3><p>${challenge.brief}</p>
+      <ul>${challenge.objectives.map((item) => `<li>${item.label}</li>`).join("")}</ul>
+      <button class="primary choose-challenge" data-id="${challenge.id}">Play challenge</button>
+    </article>`).join("");
+  $$(".choose-challenge").forEach((button) => button.onclick = () => {
+    selectMode("guided", state.config.challenges.find((item) => item.id === button.dataset.id));
+  });
 }
 
-// ============================================================
-// KPI COMPONENTS
-// ============================================================
-
-function kpi(label, value, note) {
-
-    return `
-        <div class="kpi">
-            <div class="kpi-top">
-                <span>${escapeHTML(label)}</span>
-                ${source("simulated")}
-            </div>
-
-            <strong>${escapeHTML(value)}</strong>
-
-            <small>${escapeHTML(note)}</small>
-        </div>
-    `;
+function estimatedRisk(asset) {
+  return asset.failure_probability * asset.consequence_cost_m;
 }
 
-// ============================================================
-// ASSET INFORMATION PANEL
-// ============================================================
-
-function selectAsset(asset) {
-
-    if (!asset) return;
-
-    selected = asset;
-
-    setHTML("#assetPanel", `
-        <div>
-            ${source("simulated")}
-            ${source("calculated")}
-        </div>
-
-        <p class="eyebrow">
-            ${escapeHTML(asset.asset_type_label)}
-            · ${escapeHTML(asset.id)}
-        </p>
-
-        <h2>${escapeHTML(asset.name)}</h2>
-
-        <div class="metric-grid">
-
-            <div>
-                <span>Condition</span>
-                <b>${asset.condition_score}/5</b>
-            </div>
-
-            <div>
-                <span>Age</span>
-                <b>${asset.age_years} years</b>
-            </div>
-
-            <div>
-                <span>Annual failure probability</span>
-                <b>
-                    ${(asset.probability_of_failure * 100)
-                        .toFixed(1)}%
-                </b>
-            </div>
-
-            <div>
-                <span>Illustrative risk exposure</span>
-                <b>${money(asset.risk_cost_m, 2)}</b>
-            </div>
-
-            <div>
-                <span>Replacement cost</span>
-                <b>${money(asset.replacement_cost_m)}</b>
-            </div>
-
-            <div>
-                <span>Risk classification</span>
-                <b class="${escapeHTML(asset.status)}">
-                    ${escapeHTML(asset.status)}
-                </b>
-            </div>
-
-        </div>
-
-        <button
-            id="addAsset"
-            class="primary wide"
-            type="button"
-        >
-            Add to investment scenario
-        </button>
-
-        <p class="method">
-            Synthetic asset information.
-            Risk exposure is an illustrative proxy
-            and is not a validated engineering assessment.
-        </p>
-    `);
-
-    const button = $("#addAsset");
-
-    if (button) {
-        button.addEventListener("click", () => {
-            addAsset(asset);
-        });
-    }
+function riskClass(asset) {
+  const risk = estimatedRisk(asset);
+  return risk >= 2 ? "poor" : risk >= 0.5 ? "watch" : "good";
 }
 
-// ============================================================
-// INVESTMENT PORTFOLIO
-// ============================================================
-
-function addAsset(asset) {
-
-    if (!portfolio.some(
-        item => item.asset.id === asset.id
-    )) {
-
-        portfolio.push({
-            asset,
-            action: "refurbish",
-            year: 1
-        });
-    }
-
-    renderPortfolio();
-    show("sandbox");
+function renderAssets() {
+  const term = $("#assetSearch").value.toLowerCase().trim();
+  const system = $("#systemFilter").value;
+  state.filtered = state.assets.filter((asset) => (!system || asset.system === system) && (!term || `${asset.name} ${asset.asset_type_label} ${asset.id}`.toLowerCase().includes(term)));
+  const ranked = [...state.filtered].sort((a, b) => estimatedRisk(b) - estimatedRisk(a));
+  $("#assetCount").textContent = `${ranked.length} of ${state.assets.length} assets`;
+  $("#assetRows").innerHTML = ranked.map((asset) => `
+    <tr data-id="${asset.id}"><td><b>${asset.name}</b><small>${asset.id} · ${asset.asset_type_label}</small></td>
+    <td><span class="tag ${asset.system}">${asset.system}</span></td><td><span class="condition c${Math.ceil(asset.estimated_condition)}">${asset.estimated_condition.toFixed(1)}</span></td>
+    <td>${Math.round(asset.uncertainty * 100)}%</td><td>${(asset.failure_probability * 100).toFixed(1)}%</td>
+    <td>${money(estimatedRisk(asset), 2)}/y</td><td><button class="icon-button asset-open" aria-label="Open asset">→</button></td></tr>`).join("");
+  $$("#assetRows tr").forEach((row) => row.onclick = () => selectAsset(row.dataset.id));
+  renderMap(ranked);
 }
 
-function renderPortfolio() {
-
-    const element = $("#portfolio");
-
-    if (!element) return;
-
-    if (!portfolio.length) {
-
-        element.innerHTML = `
-            <p class="empty-row">
-                Select assets from the Asset Explorer
-                to build an investment portfolio.
-            </p>
-        `;
-
-        return;
-    }
-
-    element.innerHTML = portfolio.map((item, index) => `
-        <div class="portfolio-item">
-
-            <span>
-                <b>${escapeHTML(item.asset.name)}</b>
-
-                <small>
-                    ${money(item.asset.risk_cost_m, 2)}
-                    illustrative risk exposure
-                </small>
-            </span>
-
-            <select
-                data-i="${index}"
-                class="action"
-                aria-label="Intervention"
-            >
-                ${[
-                    "inspect",
-                    "maintain",
-                    "refurbish",
-                    "replace"
-                ].map(action => `
-                    <option
-                        value="${action}"
-                        ${item.action === action
-                            ? "selected"
-                            : ""}
-                    >
-                        ${action}
-                    </option>
-                `).join("")}
-            </select>
-
-            <input
-                data-i="${index}"
-                class="year"
-                type="number"
-                min="1"
-                max="25"
-                value="${item.year}"
-                aria-label="Intervention year"
-            >
-
-            <button
-                data-i="${index}"
-                class="remove"
-                type="button"
-                aria-label="Remove asset"
-            >
-                Remove
-            </button>
-
-        </div>
-    `).join("");
-
-    $$(".action").forEach(element => {
-
-        element.addEventListener("change", event => {
-
-            const index = Number(
-                event.target.dataset.i
-            );
-
-            portfolio[index].action =
-                event.target.value;
-        });
-    });
-
-    $$(".year").forEach(element => {
-
-        element.addEventListener("change", event => {
-
-            const index = Number(
-                event.target.dataset.i
-            );
-
-            const year = Number(
-                event.target.value
-            );
-
-            portfolio[index].year =
-                Math.min(25, Math.max(1, year || 1));
-        });
-    });
-
-    $$(".remove").forEach(element => {
-
-        element.addEventListener("click", event => {
-
-            const index = Number(
-                event.target.dataset.i
-            );
-
-            portfolio.splice(index, 1);
-
-            renderPortfolio();
-        });
-    });
+function renderMap(assets) {
+  const minX = -0.08, maxX = 1.35, minY = 50.79, maxY = 51.42;
+  $("#assetMap").innerHTML = `<div class="coast"></div>${assets.map((asset) => {
+    const left = 5 + (asset.x - minX) / (maxX - minX) * 90;
+    const top = 94 - (asset.y - minY) / (maxY - minY) * 88;
+    return `<button class="map-asset ${riskClass(asset)}" data-id="${asset.id}" style="left:${left}%;top:${top}%" title="${asset.name}"></button>`;
+  }).join("")}<span class="map-label north">N</span><span class="map-label kent">KENT</span><span class="map-label sussex">EAST SUSSEX</span>`;
+  $$(".map-asset").forEach((point) => point.onclick = (event) => { event.stopPropagation(); selectAsset(point.dataset.id); });
 }
 
-// ============================================================
-// INTERACTIVE MAP
-// ============================================================
-
-function initMap() {
-
-    const container = $("#assetMap");
-
-    if (!container) return;
-
-    if (map) return;
-
-    if (!window.maplibregl) {
-
-        container.innerHTML = `
-            <p>
-                MapLibre could not be loaded.
-                Check the browser connection.
-            </p>
-        `;
-
-        return;
-    }
-
-    try {
-
-        map = new maplibregl.Map({
-
-            container: "assetMap",
-
-            center: [0.45, 51.0],
-
-            zoom: 8,
-
-            style: {
-
-                version: 8,
-
-                sources: {
-
-                    osm: {
-
-                        type: "raster",
-
-                        tiles: [
-                            "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-                        ],
-
-                        tileSize: 256,
-
-                        attribution:
-                            "© OpenStreetMap contributors"
-                    }
-                },
-
-                layers: [
-                    {
-                        id: "osm",
-                        type: "raster",
-                        source: "osm"
-                    }
-                ]
-            }
-        });
-
-        map.addControl(
-            new maplibregl.NavigationControl(),
-            "top-right"
-        );
-
-        map.on("load", () => {
-            addMapMarkers();
-            map.resize();
-        });
-
-    } catch (error) {
-
-        console.error(
-            "Map initialisation failed:",
-            error
-        );
-
-        container.textContent =
-            "Unable to initialise the map: " +
-            error.message;
-    }
+function selectAsset(id) {
+  const asset = state.assets.find((item) => item.id === id);
+  if (!asset) return;
+  state.selectedAsset = asset;
+  $("#assetDetail").innerHTML = `
+    <span class="tag simulated">simulated</span><p class="eyebrow">${asset.asset_type_label} · ${asset.id}</p><h2>${asset.name}</h2>
+    <div class="metric-grid"><div><span>Estimated condition</span><b>${asset.estimated_condition.toFixed(1)}/5</b></div>
+    <div><span>Uncertainty</span><b>±${Math.round(asset.uncertainty * 100)}%</b></div><div><span>Failure probability</span><b>${(asset.failure_probability * 100).toFixed(1)}%</b></div>
+    <div><span>Estimated annual risk</span><b>${money(estimatedRisk(asset), 2)}</b></div><div><span>Criticality</span><b>${asset.criticality}/5</b></div><div><span>Replacement</span><b>${money(asset.replacement_cost_m, 2)}</b></div></div>
+    <div class="uncertainty-note"><b>True condition hidden</b><p>Inspection reduces uncertainty and reveals the synthetic true condition in the debrief.</p></div>
+    <label>Action<select id="assetAction"><option value="inspect">Inspect</option><option value="maintain">Maintain</option><option value="refurbish" selected>Refurbish</option><option value="replace">Replace</option></select></label>
+    <div class="mini-form"><label>Round<input id="assetYear" type="number" min="1" max="25" value="1"></label><label>Priority<input id="assetPriority" type="number" min="1" max="5" value="3"></label></div>
+    <button class="primary wide" id="addIntervention">Add to programme</button>`;
+  $("#addIntervention").onclick = () => addIntervention(asset.id, $("#assetAction").value, +$("#assetYear").value, +$("#assetPriority").value);
 }
 
-function addMapMarkers() {
-
-    if (!map) return;
-
-    markers.forEach(marker => marker.remove());
-    markers = [];
-
-    assets.forEach(asset => {
-
-        const coordinates =
-            asset.geometry.coordinates;
-
-        if (
-            !Number.isFinite(coordinates[0]) ||
-            !Number.isFinite(coordinates[1])
-        ) {
-            return;
-        }
-
-        const element =
-            document.createElement("button");
-
-        element.type = "button";
-
-        element.className =
-            `marker-dot ${asset.status}`;
-
-        element.title = asset.name;
-
-        element.setAttribute(
-            "aria-label",
-            `View ${asset.name}`
-        );
-
-        element.style.cursor = "pointer";
-
-        element.addEventListener("click", () => {
-            selectAsset(asset);
-        });
-
-        const marker = new maplibregl.Marker({
-            element
-        })
-            .setLngLat(coordinates)
-            .addTo(map);
-
-        markers.push(marker);
-    });
+function addIntervention(assetId, action, year, priority) {
+  state.request ||= defaultRequest();
+  const existing = state.request.interventions.find((item) => item.asset_id === assetId && item.year === year);
+  if (existing) Object.assign(existing, { action, priority });
+  else state.request.interventions.push({ asset_id: assetId, action, year, priority });
+  toast("Intervention added to the programme");
+  renderPlan();
 }
 
-// ============================================================
-// PORTFOLIO SUMMARY
-// ============================================================
+function renderPlan() {
+  state.request ||= defaultRequest();
+  $("#scenarioName").value = state.request.name;
+  const guided = state.request.mode === "guided";
+  const challenge = guided ? state.config.challenges.find((item) => item.id === state.request.challenge_id) : null;
+  $("#objectivePanel").classList.toggle("hidden", !challenge);
+  if (challenge) $("#objectivePanel").innerHTML = `<b>${challenge.name} objectives</b>${challenge.objectives.map((item) => `<span>◉ ${item.label}</span>`).join("")}`;
 
-function renderOverview() {
+  $("#weightControls").innerHTML = weightDefinitions.map(([key, label]) => `<label>${label}<span><input class="weight-input" data-key="${key}" type="number" min="0" max="100" value="${state.request.value_weights[key]}"><i>%</i></span></label>`).join("");
+  $$(".weight-input").forEach((input) => input.oninput = () => { state.request.value_weights[input.dataset.key] = +input.value; updateWeightTotal(); });
+  updateWeightTotal();
 
-    const totalRisk = assets.reduce(
-        (sum, asset) =>
-            sum + asset.risk_cost_m,
-        0
-    );
-
-    setText(
-        "#assetCount",
-        `${assets.length} water & wastewater assets`
-    );
-
-    setText(
-        "#portfolioRisk",
-        money(totalRisk, 2)
-    );
-
-    const annualRevenueM =
-        (financeData?.annual_revenue || 0) /
-        1000000;
-
-    const annualCapexM =
-        (financeData?.annual_capex || 0) /
-        1000000;
-
-    const averageCondition =
-        portfolioData?.average_condition ??
-        0;
-
-    const highRisk =
-        portfolioData?.high_risk_assets ??
-        0;
-
-    setHTML("#overviewKpis",
-
-        kpi(
-            "Annual revenue",
-            money(annualRevenueM),
-            "Fictional annual baseline"
-        ) +
-
-        kpi(
-            "Annual CAPEX",
-            money(annualCapexM),
-            "Illustrative investment budget"
-        ) +
-
-        kpi(
-            "Average asset condition",
-            `${averageCondition}/5`,
-            "1 = good, 5 = very poor"
-        ) +
-
-        kpi(
-            "High-risk assets",
-            String(highRisk),
-            "Synthetic portfolio classification"
-        )
-    );
-
-    const topAssets = [...assets]
-        .sort(
-            (a, b) =>
-                b.risk_cost_m - a.risk_cost_m
-        )
-        .slice(0, 6);
-
-    setHTML("#riskList",
-
-        topAssets.map(asset => `
-            <button
-                class="risk-item"
-                data-id="${escapeHTML(asset.id)}"
-                type="button"
-            >
-                <span>
-                    <b>${escapeHTML(asset.name)}</b>
-
-                    <small>
-                        ${escapeHTML(asset.asset_type_label)}
-                        · condition ${asset.condition_score}
-                    </small>
-                </span>
-
-                <strong>
-                    ${money(asset.risk_cost_m, 2)}
-                </strong>
-            </button>
-        `).join("")
-    );
-
-    $$(".risk-item").forEach(button => {
-
-        button.addEventListener("click", () => {
-
-            const asset = assets.find(
-                item =>
-                    item.id === button.dataset.id
-            );
-
-            selectAsset(asset);
-
-            show("map");
-        });
-    });
+  $("#policyControls").innerHTML = policyDefinitions.map(([key, label, unit, min, max, step]) => `<label>${label}<span><input class="policy-input" data-key="${key}" type="number" min="${min}" max="${max}" step="${step}" value="${state.request.policies[key]}"><i>${unit}</i></span></label>`).join("") + `
+    <label>Failure response strategy<span><select id="failureResponse"><option value="emergency_repair">Emergency repair</option><option value="isolate_and_reroute">Isolate & reroute</option><option value="defer_noncritical">Defer non-critical repairs</option></select></span></label>
+    <label>Simulation horizon<span><input id="horizonYears" type="number" min="1" max="25" value="${state.request.horizon_years}"><i>years</i></span></label>
+    <label>Random seed<span><input id="randomSeed" type="number" min="0" value="${state.request.random_seed}"><i>repeatable</i></span></label>`;
+  $$(".policy-input").forEach((input) => input.oninput = () => { state.request.policies[input.dataset.key] = +input.value; });
+  $("#failureResponse").value = state.request.policies.failure_response;
+  $("#failureResponse").onchange = () => { state.request.policies.failure_response = $("#failureResponse").value; };
+  $("#horizonYears").oninput = () => { state.request.horizon_years = +$("#horizonYears").value; };
+  $("#randomSeed").oninput = () => { state.request.random_seed = +$("#randomSeed").value; };
+  renderEvents(); renderInterventions(); renderStatutory();
 }
 
-// ============================================================
-// FINANCIAL INFORMATION
-// ============================================================
-
-function renderFinance() {
-
-    if (!financeData) return;
-
-    const element = $("#financeSummary");
-
-    if (!element) return;
-
-    element.innerHTML = `
-        <h3>Financial Baseline</h3>
-
-        <p>
-            Annual revenue:
-            ${moneyGBP(financeData.annual_revenue)}
-        </p>
-
-        <p>
-            Annual OPEX:
-            ${moneyGBP(financeData.annual_opex)}
-        </p>
-
-        <p>
-            Annual CAPEX:
-            ${moneyGBP(financeData.annual_capex)}
-        </p>
-
-        <p>
-            Annual debt service:
-            ${moneyGBP(financeData.annual_debt_service)}
-        </p>
-
-        <p class="method">
-            These figures are fictional and
-            do not represent an Ofwat determination.
-        </p>
-    `;
+function updateWeightTotal() {
+  const total = Object.values(state.request.value_weights).reduce((sum, value) => sum + Number(value), 0);
+  $("#weightTotal").textContent = `${total}%`;
+  $("#weightTotal").classList.toggle("warn", total !== 100);
 }
 
-// ============================================================
-// SCENARIO SIMULATION
-// ============================================================
-
-async function runScenario() {
-
-    const button = $("#runScenario");
-    const result = $("#scenarioResult");
-
-    if (!result) return;
-
-    const years = Math.min(
-        50,
-        Math.max(
-            1,
-            Number($("#horizon")?.value || 10)
-        )
-    );
-
-    const budgetM = Math.max(
-        0,
-        Number($("#budget")?.value || 0)
-    );
-
-    const investmentGBP =
-        budgetM * 1000000;
-
-    if (button) {
-        button.disabled = true;
-        button.textContent = "Calculating...";
-    }
-
-    result.innerHTML = `
-        <p>Running investment simulation...</p>
-    `;
-
-    try {
-
-        const response = await get(
-            `/api/simulate?years=${years}` +
-            `&investment=${investmentGBP}`
-        );
-
-        const baselineRisk =
-            Number(response.baseline_risk);
-
-        const futureRisk =
-            Number(response.future_risk);
-
-        const change =
-            Number(response.risk_change);
-
-        result.innerHTML = `
-            <div class="card-title">
-                <h2>Scenario Results</h2>
-                ${source("calculated")}
-            </div>
-
-            <div class="score-grid">
-
-                <div>
-                    <span>Simulation period</span>
-                    <b>${years} years</b>
-                </div>
-
-                <div>
-                    <span>Investment</span>
-                    <b>${money(budgetM)}</b>
-                </div>
-
-                <div>
-                    <span>Baseline risk</span>
-                    <b>${baselineRisk.toFixed(2)}</b>
-                </div>
-
-                <div>
-                    <span>Future risk</span>
-                    <b>${futureRisk.toFixed(2)}</b>
-                </div>
-
-                <div>
-                    <span>Change in risk</span>
-                    <b>${change.toFixed(2)}</b>
-                </div>
-
-                <div>
-                    <span>Risk reduction</span>
-                    <b>
-                        ${Number(
-                            response.risk_reduction_percent
-                        ).toFixed(1)}%
-                    </b>
-                </div>
-
-            </div>
-
-            <p class="method">
-                Illustrative deterministic simulation.
-
-                This model currently evaluates
-                total investment and time.
-
-                Asset-specific interventions,
-                customer demand and climate controls
-                are not yet connected to the calculation.
-            </p>
-        `;
-
-    } catch (error) {
-
-        console.error(error);
-
-        result.innerHTML = `
-            <h2>Simulation error</h2>
-            <p>${escapeHTML(error.message)}</p>
-        `;
-
-    } finally {
-
-        if (button) {
-            button.disabled = false;
-            button.textContent =
-                "Evaluate integrated scenario";
-        }
-    }
+function renderEvents() {
+  if (!state.request.events.length) {
+    $("#eventList").innerHTML = `<p class="empty-row">No facilitator-selected events. Random asset failures still occur.</p>`;
+    return;
+  }
+  $("#eventList").innerHTML = state.request.events.map((event, index) => `<div class="event-row"><select data-field="event_type" data-i="${index}">${state.config.events.map((item) => `<option value="${item.id}" ${item.id === event.event_type ? "selected" : ""}>${item.name}</option>`).join("")}</select><label>Round<input data-field="year" data-i="${index}" type="number" min="1" max="25" value="${event.year}"></label><label>Severity<input data-field="severity" data-i="${index}" type="number" min="0.25" max="2" step="0.25" value="${event.severity}"></label><button class="remove-event" data-i="${index}">×</button></div>`).join("");
+  $$("#eventList select,#eventList input").forEach((input) => input.onchange = () => { state.request.events[+input.dataset.i][input.dataset.field] = input.dataset.field === "event_type" ? input.value : +input.value; });
+  $$(".remove-event").forEach((button) => button.onclick = () => { state.request.events.splice(+button.dataset.i, 1); renderEvents(); });
 }
 
-// ============================================================
-// SIMULATION TIME CONTROLS
-// ============================================================
-
-function stopSimulation() {
-
-    if (simTimer) {
-        clearInterval(simTimer);
-        simTimer = null;
-    }
-
-    setText("#timeBtn", "Run time");
+function renderInterventions() {
+  $("#planCount").textContent = state.request.interventions.length;
+  if (!state.request.interventions.length) { $("#interventionList").innerHTML = `<p class="empty-row">Add an asset from the World view.</p>`; return; }
+  $("#interventionList").innerHTML = state.request.interventions.sort((a, b) => a.year - b.year).map((item, index) => {
+    const asset = state.assets.find((a) => a.id === item.asset_id);
+    return `<div class="plan-row"><span><b>${asset?.name || item.asset_id}</b><small>Round ${item.year} · priority ${item.priority}</small></span><select data-i="${index}"><option ${item.action === "inspect" ? "selected" : ""}>inspect</option><option ${item.action === "maintain" ? "selected" : ""}>maintain</option><option ${item.action === "refurbish" ? "selected" : ""}>refurbish</option><option ${item.action === "replace" ? "selected" : ""}>replace</option></select><button data-i="${index}">×</button></div>`;
+  }).join("");
+  $$("#interventionList select").forEach((el) => el.onchange = () => { state.request.interventions[+el.dataset.i].action = el.value; });
+  $$("#interventionList button").forEach((el) => el.onclick = () => { state.request.interventions.splice(+el.dataset.i, 1); renderInterventions(); });
 }
 
-function advanceTime() {
-
-    const yearElement = $("#simYear");
-
-    if (!yearElement) return;
-
-    const currentYear =
-        Number(yearElement.textContent) ||
-        START_YEAR;
-
-    const horizon =
-        Number($("#horizon")?.value || 10);
-
-    const maximumYear =
-        START_YEAR + horizon;
-
-    if (currentYear >= maximumYear) {
-
-        stopSimulation();
-        return;
-    }
-
-    yearElement.textContent =
-        currentYear + 1;
+function renderStatutory() {
+  const items = state.config.requirements.filter((item) => item.kind === "statutory");
+  $("#statutoryList").innerHTML = items.map((item) => `<div class="guardrail"><b>${item.name}</b><small>${item.description}</small><span>Threshold proxy: ${item.metric.replaceAll("_", " ")} ≤ ${item.threshold}</span></div>`).join("");
 }
 
-function toggleSimulation() {
-
-    if (simTimer) {
-
-        stopSimulation();
-        return;
-    }
-
-    setText("#timeBtn", "Pause");
-
-    simTimer = setInterval(
-        advanceTime,
-        1200
-    );
+async function runSimulation() {
+  const total = Object.values(state.request.value_weights).reduce((sum, value) => sum + Number(value), 0);
+  if (total <= 0) return toast("Value weights must total more than zero", true);
+  state.request.name = $("#scenarioName").value.trim() || "Working scenario";
+  const button = $("#runSimulation"); button.disabled = true; button.textContent = "Simulating…";
+  try {
+    state.result = await api("/api/simulate", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state.request) });
+    state.timelineIndex = state.result.timeline.length - 1;
+    toast("Scenario complete — debrief ready"); show("results");
+  } catch (error) { toast(`Simulation failed: ${error.message}`, true); }
+  finally { button.disabled = false; button.textContent = "Run scenario"; }
 }
 
-function resetSimulation() {
-
-    stopSimulation();
-
-    setText(
-        "#simYear",
-        String(START_YEAR)
-    );
+function renderResults() {
+  $("#noResults").classList.toggle("hidden", !!state.result);
+  $("#resultsBody").classList.toggle("hidden", !state.result);
+  if (!state.result) return;
+  const summary = state.result.summary;
+  $("#resultTitle").textContent = state.result.scenario.name;
+  const cards = [
+    ["Value", summary.final_value_score, "score"], ["Service", summary.final_service_score, "score"],
+    ["Customer", summary.final_customer_score, "score"], ["Environment", summary.final_environment_score, "score"],
+    ["Compliance", summary.final_compliance_score, "score"], ["Total CAPEX", money(summary.total_capex_m), "money"],
+  ];
+  $("#scoreCards").innerHTML = cards.map(([label, value, type]) => `<div class="score-card ${type}"><span>${label}</span><strong>${value}${type === "score" ? "" : ""}</strong><small>${type === "score" ? "out of 100" : "over horizon"}</small></div>`).join("");
+  $("#timelineSlider").max = state.result.timeline.length - 1;
+  $("#timelineSlider").value = state.timelineIndex;
+  renderTimelineYear(); renderTrajectory(); renderDebrief();
 }
 
-// ============================================================
-// ENVIRONMENTAL DATA
-// ============================================================
-
-function renderEnvironment() {
-
-    setHTML("#eaStatus", `
-        <b>Environmental API integration pending</b>
-    `);
-
-    setText(
-        "#eaCopy",
-        "The Environment Agency integration will " +
-        "be connected in a future release. " +
-        "No live monitoring data is currently displayed."
-    );
+function renderTimelineYear() {
+  const year = state.result.timeline[state.timelineIndex];
+  $("#timelineYear").textContent = year.year;
+  $("#timelineSlider").value = state.timelineIndex;
+  const eventHtml = year.events.length ? year.events.map((event) => `<span class="event-chip">${event.replaceAll("_", " ")}</span>`).join("") : `<span class="quiet">No scripted shock</span>`;
+  $("#yearDetail").innerHTML = `<div class="year-summary"><div><p class="eyebrow">Round ${year.step}</p><h2>${year.failures.length} failures · ${year.completed_interventions.length} completed · ${year.deferred_interventions.length} deferred</h2><div>${eventHtml}</div></div><div class="year-score"><span>Value</span><strong>${year.value_score}</strong></div></div>
+    <div class="year-kpis"><div><span>CAPEX</span><b>${money(year.capex_m)}</b></div><div><span>OPEX</span><b>${money(year.opex_m)}</b></div><div><span>Interruptions</span><b>${year.metrics.interruptions_minutes} min</b></div><div><span>Pollution</span><b>${year.metrics.pollution_incidents}</b></div><div><span>Leakage</span><b>${year.metrics.leakage_ml_day} Ml/d</b></div><div><span>Gearing</span><b>${year.metrics.gearing_pct}%</b></div></div>
+    <div class="round-columns"><div><h3>Operations log</h3>${[...year.completed_interventions.map((item) => `✓ ${item.action} · ${item.asset_name}`), ...year.deferred_interventions.map((item) => `↷ deferred ${item.action} · ${item.asset_name || item.asset_id}`)].map((line) => `<p>${line}</p>`).join("") || "<p>No planned intervention activity.</p>"}</div><div><h3>Failures and response</h3>${year.failures.slice(0, 8).map((item) => `<p><b>${item.asset_name}</b><small>${item.response.replaceAll("_", " ")} · ${money(item.repair_cost_m, 2)}</small></p>`).join("") || "<p>No stochastic failures this round.</p>"}</div></div>`;
+  $("#requirementResults").innerHTML = year.requirements.map((item) => `<div class="requirement-row"><span><b>${item.name}</b><small>${item.kind} · ${item.adjustable ? "adjustable policy" : "non-adjustable proxy"}</small></span><strong class="${item.status}">${item.status}</strong><i>${item.value} / ${item.threshold}</i></div>`).join("");
 }
 
-// ============================================================
-// GOVERNANCE
-// ============================================================
-
-function renderGovernance() {
-
-    setHTML("#requirements", `
-        <div class="req-row">
-            <b>AM-001</b>
-            <span>
-                <b>Strategic alignment</b>
-                <small>ISO 55000 principles</small>
-            </span>
-            <span>
-                Connect organisational objectives
-                to asset management decisions.
-            </span>
-            <i class="status">Planned</i>
-        </div>
-
-        <div class="req-row">
-            <b>AM-002</b>
-            <span>
-                <b>Lifecycle management</b>
-                <small>IAM guidance</small>
-            </span>
-            <span>
-                Evaluate whole-life cost,
-                risk and performance.
-            </span>
-            <i class="status">Planned</i>
-        </div>
-
-        <div class="req-row">
-            <b>AM-003</b>
-            <span>
-                <b>Asset information</b>
-                <small>GFMAM guidance</small>
-            </span>
-            <span>
-                Establish data quality,
-                ownership and traceability.
-            </span>
-            <i class="status">Planned</i>
-        </div>
-    `);
-
-    setHTML("#dictionary", `
-        <details>
-            <summary>Asset Register</summary>
-
-            <p>
-                Asset ID, type, location,
-                age, condition, criticality,
-                failure probability and cost.
-            </p>
-
-            <small>
-                Current data source: Synthetic
-            </small>
-        </details>
-    `);
-
-    setHTML("#regulatory", `
-        <details>
-            <summary>
-                Water Sector Regulatory Framework
-            </summary>
-
-            <p>
-                The regulatory register will cover
-                relevant water quality,
-                environmental, economic regulation,
-                abstraction and resilience requirements.
-            </p>
-
-            <small>
-                Detailed legislative verification
-                and applicability assessment pending.
-            </small>
-        </details>
-    `);
+function renderTrajectory() {
+  const points = state.result.timeline.map((row) => row.value_score);
+  const w = 640, h = 220, p = 28;
+  const poly = points.map((v, i) => `${p + i * (w - p * 2) / Math.max(1, points.length - 1)},${h - p - v / 100 * (h - p * 2)}`).join(" ");
+  $("#trajectory").innerHTML = `<svg viewBox="0 0 ${w} ${h}" class="trajectory"><line x1="${p}" y1="${h-p}" x2="${w-p}" y2="${h-p}"/><line x1="${p}" y1="${p}" x2="${p}" y2="${h-p}"/><polyline points="${poly}"/>${points.map((v, i) => `<circle cx="${p + i * (w - p * 2) / Math.max(1, points.length - 1)}" cy="${h - p - v / 100 * (h - p * 2)}" r="4"><title>${state.result.timeline[i].year}: ${v}</title></circle>`).join("")}</svg>`;
+  $("#finalAssets").innerHTML = state.result.final_assets.slice(0, 8).map((asset) => `<div class="residual-row"><span><b>${asset.name}</b><small>Est. ${asset.estimated_condition} · true ${asset.true_condition}${asset.condition_revealed ? " · inspected" : " · revealed in debrief"}</small></span><strong>${money(asset.annual_risk_m, 2)}/y</strong></div>`).join("");
 }
 
-// ============================================================
-// APPLICATION INITIALISATION
-// ============================================================
+function renderDebrief() {
+  const result = state.result;
+  let html = result.objective_results.length ? `<div class="objective-results">${result.objective_results.map((item) => `<p class="${item.passed ? "pass" : "fail"}">${item.passed ? "✓" : "×"} ${item.label}<small>Actual: ${item.value}</small></p>`).join("")}</div>` : `<p>Open sandbox run: use comparison to test a changed policy or intervention portfolio against this baseline.</p>`;
+  html += `<h3>Decision prompts</h3><ul><li>Which spend prevented risk, and which only responded after failure?</li><li>Did inspections materially change the intervention programme?</li><li>Which customer or environmental consequence was displaced by a financial choice?</li><li>Were statutory proxies protected, or treated like adjustable policy?</li></ul><p class="privacy-note">No player name, email or identifiable record is collected.</p>`;
+  $("#debrief").innerHTML = html;
+}
+
+function saveScenario() {
+  const entry = { request: structuredClone(state.request), summary: state.result.summary, savedAt: new Date().toISOString() };
+  state.saved = [...state.saved.filter((item) => item.request.name !== entry.request.name), entry].slice(-4);
+  localStorage.setItem("sww-scenarios-v07", JSON.stringify(state.saved));
+  toast("Scenario saved locally for comparison");
+}
+
+function renderSaved() {
+  if (!state.saved.length) {
+    $("#savedScenarios").innerHTML = `<article class="mode-card"><h3>No saved scenarios</h3><p>Run and save alternatives. Data stays in this browser.</p></article>`;
+    $("#comparisonResult").innerHTML = `<div class="empty-state"><b>Save at least two scenarios</b><p>Run a scenario, save it, adjust the plan and run again.</p></div>`;
+    return;
+  }
+  $("#savedScenarios").innerHTML = state.saved.map((item, index) => `<article class="saved-card"><label><input type="checkbox" class="compare-check" data-i="${index}" ${state.saved.length <= 4 ? "checked" : ""}><span></span></label><div><p class="eyebrow">${item.request.mode}</p><h3>${item.request.name}</h3><p>Value ${item.summary.final_value_score} · failures ${item.summary.total_failures} · CAPEX ${money(item.summary.total_capex_m)}</p></div><button class="remove-saved" data-i="${index}">×</button></article>`).join("") + `<button class="primary compare-button" id="runComparison">Compare selected futures</button>`;
+  $$(".remove-saved").forEach((button) => button.onclick = () => { state.saved.splice(+button.dataset.i, 1); localStorage.setItem("sww-scenarios-v07", JSON.stringify(state.saved)); renderSaved(); });
+  $("#runComparison").onclick = runComparison;
+}
+
+async function runComparison() {
+  const selected = $$(".compare-check:checked").map((input) => state.saved[+input.dataset.i].request);
+  if (selected.length < 2) return toast("Select at least two scenarios", true);
+  try {
+    const result = await api("/api/compare", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scenarios: selected }) });
+    const columns = ["final_value_score", "final_service_score", "final_customer_score", "final_environment_score", "final_compliance_score", "total_failures", "total_capex_m", "final_gearing_pct"];
+    $("#comparisonResult").innerHTML = `<div class="panel-title"><div><p class="eyebrow">Highest synthetic value score</p><h2>${result.winner}</h2></div><span class="tag calculated">comparison</span></div><p>${result.basis}</p><div class="comparison-table"><table><thead><tr><th>Metric</th>${result.items.map((item) => `<th>${item.name}</th>`).join("")}</tr></thead><tbody>${columns.map((key) => `<tr><td>${key.replaceAll("_", " ")}</td>${result.items.map((item) => `<td>${key.endsWith("_m") ? money(item[key]) : item[key]}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+  } catch (error) { toast(`Comparison failed: ${error.message}`, true); }
+}
+
+function exportCsv() {
+  const rows = [["year", "value_score", "service_score", "customer_score", "environment_score", "compliance_score", "failures", "capex_m", "opex_m", "leakage_ml_day", "gearing_pct"]];
+  state.result.timeline.forEach((row) => rows.push([row.year, row.value_score, row.metrics.service_score, row.metrics.customer_score, row.metrics.environment_score, row.compliance_score, row.failures.length, row.capex_m, row.opex_m, row.metrics.leakage_ml_day, row.metrics.gearing_pct]));
+  const blob = new Blob([rows.map((row) => row.join(",")).join("\n")], { type: "text/csv" });
+  const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `${state.result.scenario.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-timeline.csv`; link.click(); URL.revokeObjectURL(link.href);
+}
 
 async function boot() {
-
-    console.log(
-        "South Weald Water frontend v0.4.0 starting"
-    );
-
-    try {
-
-        // Only request endpoints that currently exist.
-
-        const [
-            assetResponse,
-            portfolioResponse,
-            financeResponse
-        ] = await Promise.all([
-
-            get("/api/assets"),
-
-            get("/api/portfolio"),
-
-            get("/api/finance")
-        ]);
-
-        // Convert the existing FastAPI asset schema
-        // into the frontend schema.
-
-        assets = (
-            assetResponse.assets || []
-        ).map(normaliseAsset);
-
-        portfolioData = portfolioResponse;
-
-        financeData = financeResponse;
-
-        console.log(
-            `${assets.length} assets loaded`
-        );
-
-        renderOverview();
-
-        renderFinance();
-
-        renderEnvironment();
-
-        renderGovernance();
-
-        renderPortfolio();
-
-        if (assets.length) {
-
-            const highestRisk = [...assets]
-                .sort(
-                    (a, b) =>
-                        b.risk_cost_m - a.risk_cost_m
-                )[0];
-
-            selectAsset(highestRisk);
-        }
-
-        // Map is initialised when Asset Explorer opens.
-
-        const runButton = $("#runScenario");
-
-        if (runButton) {
-            runButton.addEventListener(
-                "click",
-                runScenario
-            );
-        }
-
-        const timeButton = $("#timeBtn");
-
-        if (timeButton) {
-            timeButton.addEventListener(
-                "click",
-                toggleSimulation
-            );
-        }
-
-        const resetButton = $("#resetTime");
-
-        if (resetButton) {
-            resetButton.addEventListener(
-                "click",
-                resetSimulation
-            );
-        }
-
-        console.log(
-            "South Weald Water initialised successfully"
-        );
-
-    } catch (error) {
-
-        console.error(
-            "Application initialisation failed:",
-            error
-        );
-
-        const main = $("main");
-
-        if (main) {
-
-            main.innerHTML = `
-                <article class="card">
-
-                    <h1>Application failed to load</h1>
-
-                    <p>
-                        ${escapeHTML(error.message)}
-                    </p>
-
-                    <p>
-                        Check the FastAPI endpoints:
-                    </p>
-
-                    <ul>
-                        <li>/api/assets</li>
-                        <li>/api/portfolio</li>
-                        <li>/api/finance</li>
-                    </ul>
-
-                </article>
-            `;
-        }
-    }
+  try {
+    [state.config, state.assets] = await Promise.all([api("/api/config"), api("/api/assets").then((data) => data.items)]);
+    state.request = defaultRequest();
+    renderChallenges(); renderAssets(); renderPlan(); renderSaved();
+    $("#limitations").innerHTML = state.config.model_limitations.map((item) => `<li>${item}</li>`).join("");
+  } catch (error) {
+    document.querySelector("main").innerHTML = `<article class="empty-page"><h1>Application could not start</h1><p>${error.message}</p></article>`;
+  }
 }
 
-// ============================================================
-// START APPLICATION
-// ============================================================
+$$('[data-view]').forEach((button) => button.onclick = () => show(button.dataset.view));
+$("#guidedStart").onclick = $("#guidedCard").onclick = () => {
+  const panel = $("#challengePanel");
+  panel.classList.remove("hidden");
+  panel.scrollIntoView({
+    behavior: "smooth",
+    block: "start"
+  });
+};
+$("#closeChallenges").onclick = () => $("#challengePanel").classList.add("hidden");
+$("#sandboxStart").onclick = $("#sandboxCard").onclick = () => selectMode("sandbox");
+$("#systemFilter").onchange = renderAssets; $("#assetSearch").oninput = renderAssets;
+$("#addEvent").onclick = () => { state.request.events.push({ event_type: "drought", year: 2, severity: 1 }); renderEvents(); };
+$("#runSimulation").onclick = runSimulation;
+$("#timelineSlider").oninput = () => { state.timelineIndex = +$("#timelineSlider").value; renderTimelineYear(); };
+$("#prevYear").onclick = () => { state.timelineIndex = clamp(state.timelineIndex - 1, 0, state.result.timeline.length - 1); renderTimelineYear(); };
+$("#nextYear").onclick = () => { state.timelineIndex = clamp(state.timelineIndex + 1, 0, state.result.timeline.length - 1); renderTimelineYear(); };
+$("#saveScenario").onclick = saveScenario; $("#exportCsv").onclick = exportCsv;
+$("#clearSaved").onclick = () => { state.saved = []; localStorage.removeItem("sww-scenarios-v07"); renderSaved(); };
 
 boot();
+
