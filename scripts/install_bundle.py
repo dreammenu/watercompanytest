@@ -32,6 +32,7 @@ ALLOWED_ROOTS = {
     "public",
     ".github",
     "scripts",
+    "docs",
 }
 
 ALLOWED_FILES = {
