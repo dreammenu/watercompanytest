@@ -4,7 +4,10 @@ from pydantic import BaseModel, Field
 
 
 ActionType = Literal["inspect", "maintain", "refurbish", "replace"]
-EventType = Literal["drought", "flood", "energy_shock", "major_failure", "financial_shock"]
+EventType = Literal[
+    "drought", "flood", "heatwave", "energy_shock", "major_failure",
+    "financial_shock", "cyber_outage", "supply_chain",
+]
 GameMode = Literal["guided", "sandbox"]
 
 
@@ -57,4 +60,3 @@ class SimulationRequest(BaseModel):
 
 class ComparisonRequest(BaseModel):
     scenarios: list[SimulationRequest] = Field(min_length=2, max_length=4)
-

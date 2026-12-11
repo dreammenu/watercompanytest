@@ -4,8 +4,9 @@ from copy import deepcopy
 import random
 from typing import Any
 
+from .leaderboard import create_receipt
 from .models import EventSelection, SimulationRequest
-from .seed import ASSETS, BASELINE, CHALLENGES, MODEL_LIMITATIONS, REQUIREMENTS, base_probability
+from .seed import ASSETS, BASELINE, CHALLENGES, MODEL_LIMITATIONS, REQUIREMENTS, ZONES, base_probability
 
 
 ACTION_RULES = {
@@ -58,6 +59,8 @@ def _asset_public(asset: dict) -> dict:
         "true_condition": round(asset["condition"], 2),
         "condition_revealed": bool(asset.get("inspected", False)),
         "criticality": asset["criticality"], "replacement_cost_m": asset["replacement_cost_m"],
+        "network_tier": asset["network_tier"], "zone_id": asset["zone_id"], "zone_name": asset["zone_name"],
+        "customer_connections": asset["customer_connections"], "dependency_ids": asset["dependency_ids"],
         "failure_probability": round(asset["failure_probability"], 4),
         "annual_risk_m": round(asset["failure_probability"] * asset["consequence_cost_m"], 3),
         "failed_this_year": asset.get("failed_this_year", False), "last_action": asset.get("last_action"),
@@ -70,6 +73,16 @@ def simulate(req: SimulationRequest) -> dict[str, Any]:
     challenge = _challenge(req.challenge_id)
     if req.mode == "guided" and not challenge:
         raise ValueError("Guided mode requires a valid challenge_id")
+    if challenge:
+        rules = challenge.get("rules", {})
+        if req.policies.annual_capex_budget_m > rules.get("capex_max_m", 500):
+            raise ValueError(f"Guided challenge CAPEX limit is £{rules['capex_max_m']}m per year")
+        if req.policies.annual_maintenance_budget_m > rules.get("maintenance_max_m", 250):
+            raise ValueError(f"Guided challenge maintenance limit is £{rules['maintenance_max_m']}m per year")
+        if req.policies.tariff_change_pct_pa > rules.get("tariff_max_pct", 20):
+            raise ValueError(f"Guided challenge tariff limit is {rules['tariff_max_pct']}% per year")
+        if len(req.interventions) > rules.get("intervention_max", 999):
+            raise ValueError(f"Guided challenge permits at most {rules['intervention_max']} planned interventions")
 
     rng = random.Random(req.random_seed)
     assets = deepcopy(ASSETS)
@@ -89,6 +102,7 @@ def simulate(req: SimulationRequest) -> dict[str, Any]:
     timeline: list[dict] = []
     event_log: list[dict] = []
     decision_log: list[dict] = []
+    failed_previous: set[str] = set()
 
     requested_by_year: dict[int, list] = {}
     for intervention in req.interventions:
@@ -103,9 +117,23 @@ def simulate(req: SimulationRequest) -> dict[str, Any]:
 
         drought_stress = severity.get("drought", 0) * (1 - resilience)
         flood_stress = severity.get("flood", 0) * (1 - resilience)
+        heat_stress = severity.get("heatwave", 0) * (1 - resilience * 0.6)
+        drought_stress += heat_stress * 0.45
         energy_stress = severity.get("energy_shock", 0)
         finance_stress = severity.get("financial_shock", 0)
+        cyber_stress = severity.get("cyber_outage", 0) * (1 - resilience * 0.7)
+        supply_chain_stress = severity.get("supply_chain", 0)
         forced_failure = "major_failure" in event_types
+
+        rainfall_index = max(18, min(180, 100 - drought_stress * 38 + flood_stress * 52 + rng.uniform(-10, 10)))
+        temperature_anomaly = round(0.7 + heat_stress * 2.4 + drought_stress * 0.55 + rng.uniform(-0.35, 0.35), 1)
+        catchment_level = max(20, min(100, 78 - drought_stress * 24 + flood_stress * 13 + rng.uniform(-4, 4)))
+        environment_state = {
+            "rainfall_index": round(rainfall_index, 1),
+            "temperature_anomaly_c": temperature_anomaly,
+            "catchment_level_pct": round(catchment_level, 1),
+            "headline": "Flood response" if flood_stress > 0.4 else "Heat and demand stress" if heat_stress > 0.4 else "Drought pressure" if drought_stress > 0.4 else "Seasonal variability",
+        }
 
         for event in year_events:
             event_log.append({
@@ -130,6 +158,8 @@ def simulate(req: SimulationRequest) -> dict[str, Any]:
                 continue
             rule = ACTION_RULES[intervention.action]
             cost = max(0.01, asset["replacement_cost_m"] * rule["factor"])
+            if rule["budget"] == "capex":
+                cost *= 1 + 0.28 * supply_chain_stress
             available = capex_available - capex_spent if rule["budget"] == "capex" else maintenance_available - opex_actions
             if cost > available + 1e-9:
                 deferred.append({"asset_id": asset["id"], "asset_name": asset["name"], "action": intervention.action, "cost_m": round(cost, 3), "reason": f"Insufficient {rule['budget']} budget"})
@@ -186,6 +216,8 @@ def simulate(req: SimulationRequest) -> dict[str, Any]:
         pollution_incidents = round(flood_stress * 2.5)
         water_quality_events = 0
         wastewater_failures = 0
+        cascade_failures = 0
+        customers_affected = 0
 
         for asset in assets:
             asset["failed_this_year"] = False
@@ -197,15 +229,25 @@ def simulate(req: SimulationRequest) -> dict[str, Any]:
             asset["condition"] = min(5.0, asset["condition"] + deterioration)
             pof = base_probability(asset["age_years"], asset["design_life_years"], asset["condition"])
             pof *= 1 + 0.34 * system_stress + 0.10 * asset["uncertainty"]
+            dependency_stress = sum(1 for dependency in asset["dependency_ids"] if dependency in failed_previous)
+            pof *= 1 + 0.42 * dependency_stress
+            if asset["asset_type"] in {"water_treatment", "wastewater_treatment", "water_pumping", "wastewater_pumping"}:
+                pof *= 1 + 0.22 * cyber_stress
             asset["failure_probability"] = min(0.95, pof)
 
         if forced_failure:
             target = max(assets, key=lambda a: a["criticality"] * a["failure_probability"])
             target["failure_probability"] = 1.0
 
-        for asset in assets:
-            if rng.random() < asset["failure_probability"]:
+        failed_now: set[str] = set()
+        for asset in sorted(assets, key=lambda item: item["network_tier"]):
+            dependency_failures = [item for item in asset["dependency_ids"] if item in failed_now]
+            effective_probability = min(0.98, asset["failure_probability"] * (1 + 0.75 * len(dependency_failures)))
+            if rng.random() < effective_probability:
                 asset["failed_this_year"] = True
+                failed_now.add(asset["id"])
+                if dependency_failures:
+                    cascade_failures += 1
                 asset["condition"] = min(5.0, asset["condition"] + 0.42)
                 response = policies.failure_response
                 response_cost = {"emergency_repair": 1.35, "isolate_and_reroute": 1.0, "defer_noncritical": 0.55}[response]
@@ -213,13 +255,19 @@ def simulate(req: SimulationRequest) -> dict[str, Any]:
                 repair = max(0.01, asset["replacement_cost_m"] * (0.025 + 0.012 * asset["criticality"]) * response_cost)
                 unplanned_opex += repair
                 interruptions += asset["criticality"] * (0.35 if asset["system"] == "wastewater" else 0.95) * interruption_factor
+                affected = round(asset["customer_connections"] * (0.12 + asset["criticality"] * 0.06) * interruption_factor)
+                if dependency_failures:
+                    affected = round(affected * 1.55)
+                customers_affected += affected
                 if asset["system"] == "wastewater":
                     wastewater_failures += 1
                     if rng.random() < 0.28 + 0.08 * flood_stress:
                         pollution_incidents += 1
                 elif asset["asset_type"] in {"water_treatment", "reservoir"} and rng.random() < 0.18:
                     water_quality_events += 1
-                failures.append({"asset_id": asset["id"], "asset_name": asset["name"], "system": asset["system"], "repair_cost_m": round(repair, 3), "criticality": asset["criticality"], "response": response})
+                failures.append({"asset_id": asset["id"], "asset_name": asset["name"], "system": asset["system"], "zone_name": asset["zone_name"], "repair_cost_m": round(repair, 3), "criticality": asset["criticality"], "response": response, "customers_affected": affected, "cascade": bool(dependency_failures), "failed_dependencies": dependency_failures})
+
+        failed_previous = failed_now
 
         population *= 1.007
         demand_multiplier = 1 + 0.045 * drought_stress - policies.demand_management_pct / 100 * min(1, step / 5)
@@ -245,7 +293,22 @@ def simulate(req: SimulationRequest) -> dict[str, Any]:
         gearing = debt / max(rcv, 1) * 100
 
         high_risk_assets = sum(1 for asset in assets if asset["failure_probability"] * asset["consequence_cost_m"] >= 1.0)
-        service_score = max(0, min(100, 100 - interruptions * 1.8 - water_quality_events * 7))
+        zone_impacts = []
+        for zone in ZONES:
+            zone_failures = [item for item in failures if by_id[item["asset_id"]]["zone_id"] == zone["id"]]
+            water_weight = sum(item["criticality"] for item in zone_failures if item["system"] == "water")
+            wastewater_weight = sum(item["criticality"] for item in zone_failures if item["system"] == "wastewater")
+            zone_impacts.append({
+                "zone_id": zone["id"], "zone_name": zone["name"],
+                "water_availability_pct": round(max(55, 100 - water_weight * 2.1 - drought_stress * 3.5 - cyber_stress * 1.5), 1),
+                "wastewater_capacity_pct": round(max(55, 100 - wastewater_weight * 2.0 - flood_stress * 4.0 - cyber_stress * 1.2), 1),
+                "customers_at_risk": sum(item["customers_affected"] for item in zone_failures),
+                "failed_assets": len(zone_failures),
+            })
+        water_availability = round(sum(item["water_availability_pct"] * zone["population_share"] for item, zone in zip(zone_impacts, ZONES)), 1)
+        wastewater_capacity = round(sum(item["wastewater_capacity_pct"] * zone["population_share"] for item, zone in zip(zone_impacts, ZONES)), 1)
+
+        service_score = max(0, min(100, 100 - interruptions * 1.8 - water_quality_events * 7 - customers_affected / 28000))
         environment_score = max(0, min(100, 100 - pollution_incidents * 7 - wastewater_failures * 1.8))
         finance_score = max(0, min(100, 100 - max(0, gearing - 55) * 2 - max(0, bill_to_income - 2.3) * 16))
         customer_score = max(0, min(100, 100 - max(0, bill_to_income - 1.8) * 18 - interruptions * 0.8))
@@ -264,6 +327,10 @@ def simulate(req: SimulationRequest) -> dict[str, Any]:
             "finance_score": round(finance_score, 1),
             "customer_score": round(customer_score, 1),
             "deferred_interventions": len(deferred),
+            "customers_affected": customers_affected,
+            "cascade_failures": cascade_failures,
+            "water_availability_pct": water_availability,
+            "wastewater_capacity_pct": wastewater_capacity,
         }
         requirement_results = _requirement_results(metrics)
         statutory_breaches = sum(1 for item in requirement_results if item["kind"] == "statutory" and item["status"] == "breached")
@@ -291,6 +358,7 @@ def simulate(req: SimulationRequest) -> dict[str, Any]:
             "revenue_m": round(revenue, 2), "debt_m": round(debt, 2), "distribution_input_ml_day": round(distribution_input, 2),
             "metrics": metrics, "requirements": requirement_results, "compliance_score": round(compliance_score, 1),
             "value_score": value_score, "source_type": "calculated",
+            "environment_state": environment_state, "zone_impacts": zone_impacts,
         })
 
     final = timeline[-1]
@@ -300,6 +368,50 @@ def simulate(req: SimulationRequest) -> dict[str, Any]:
         value = final["metrics"][objective["metric"]]
         objective_results.append({**objective, "value": value, "passed": _metric_pass(value, objective["operator"], objective["target"])})
     challenge_score = round(sum(item["passed"] for item in objective_results) / len(objective_results) * 100, 1) if objective_results else None
+
+    completed_actions = [item for item in decision_log if item["status"] == "completed"]
+    action_types = {item["action"] for item in completed_actions}
+    inspected_count = sum(1 for asset in assets if asset.get("inspected"))
+    learning_review = [
+        {
+            "id": "line-of-sight", "label": "Line of sight", "score": round(challenge_score if challenge_score is not None else final["value_score"]),
+            "evidence": f"{sum(item['passed'] for item in objective_results)} of {len(objective_results)} challenge objectives achieved." if objective_results else "Value weights were translated into measurable service, customer, environment, finance and compliance outcomes.",
+            "next_step": "Explain which stakeholder outcome governed the hardest trade-off.",
+        },
+        {
+            "id": "information", "label": "Information and uncertainty", "score": round(min(100, inspected_count / len(assets) * 260)),
+            "evidence": f"Condition uncertainty was reduced for {inspected_count} of {len(assets)} assets.",
+            "next_step": "Compare the cost of information with the decisions it changed; inspection is not repair.",
+        },
+        {
+            "id": "lifecycle", "label": "Lifecycle decision-making", "score": round(min(100, len(action_types) * 18 + len(completed_actions) * 2.5)),
+            "evidence": f"{len(completed_actions)} interventions used {len(action_types)} distinct lifecycle action types.",
+            "next_step": "Test whether the programme balances near-term maintenance with long-term renewal.",
+        },
+        {
+            "id": "risk", "label": "Risk and resilience", "score": round(max(0, min(100, 100 - cumulative_failures * 2.1 - cumulative_deferred * 1.4 + policies.resilience_budget_pct * 0.6))),
+            "evidence": f"The run produced {cumulative_failures} failures, including {sum(row['metrics']['cascade_failures'] for row in timeline)} cascading failures, and {cumulative_deferred} deferrals.",
+            "next_step": "Identify single points of dependency and compare prevention with response capacity.",
+        },
+        {
+            "id": "value", "label": "Value realisation", "score": round(final["value_score"]),
+            "evidence": f"The final multi-capital value score was {final['value_score']} with {final['metrics']['statutory_breaches']} statutory proxy breaches.",
+            "next_step": "Review whether an improved headline score displaced value for another stakeholder.",
+        },
+    ]
+
+    objective_component = challenge_score or 0
+    resilience_component = max(0, min(100, 100 - cumulative_failures * 2.2 - cumulative_deferred * 1.2 - final["metrics"]["customers_affected"] / 3500))
+    stewardship_component = (final["metrics"]["environment_score"] + final["compliance_score"]) / 2
+    score_breakdown = {
+        "objectives": round(objective_component, 1), "value": final["value_score"],
+        "resilience": round(resilience_component, 1), "stewardship": round(stewardship_component, 1),
+    }
+    leaderboard_score = round(max(0, min(1000,
+        objective_component * 4 + final["value_score"] * 3 + resilience_component * 1.5 + stewardship_component * 1.5
+        - final["metrics"]["statutory_breaches"] * 50
+    )))
+    receipt = create_receipt(challenge["id"], challenge["name"], leaderboard_score, score_breakdown) if challenge else None
 
     ranked_assets = sorted(assets, key=lambda asset: asset["failure_probability"] * asset["consequence_cost_m"], reverse=True)
     return {
@@ -313,7 +425,12 @@ def simulate(req: SimulationRequest) -> dict[str, Any]:
             "final_debt_m": final["debt_m"], "final_gearing_pct": final["metrics"]["gearing_pct"],
             "final_bill_to_income_pct": final["metrics"]["bill_to_income_pct"], "final_leakage_ml_day": final["metrics"]["leakage_ml_day"],
             "deferred_interventions": cumulative_deferred, "challenge_score": challenge_score, "source_type": "calculated",
+            "customers_affected": sum(row["metrics"]["customers_affected"] for row in timeline),
+            "cascade_failures": sum(row["metrics"]["cascade_failures"] for row in timeline),
+            "final_water_availability_pct": final["metrics"]["water_availability_pct"],
         },
+        "competitive": {"eligible": bool(challenge), "score": leaderboard_score if challenge else None, "maximum": 1000, "breakdown": score_breakdown, "receipt": receipt},
+        "learning_review": learning_review,
         "objective_results": objective_results,
         "timeline": timeline,
         "event_log": event_log,
@@ -340,4 +457,3 @@ def compare(requests: list[SimulationRequest]) -> dict:
         "basis": "Highest final synthetic value score; inspect trade-offs rather than treating this as an optimum.",
         "model_limitations": MODEL_LIMITATIONS,
     }
-

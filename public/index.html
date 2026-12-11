@@ -4,13 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="South Weald Water synthetic asset-management learning simulator">
-  <title>South Weald Water · Simulator v0.7</title>
+  <title>South Weald Water · Simulator v0.8</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
   <header class="topbar">
     <button class="brand" data-view="home" aria-label="South Weald Water home">
-      <span class="brand-mark">S</span><span><b>South Weald Water</b><small>Connected asset simulator · v0.7</small></span>
+      <span class="brand-mark">S</span><span><b>South Weald Water</b><small>Connected learning simulator · v0.8</small></span>
     </button>
     <nav id="nav">
       <button data-view="home" class="active">Start</button>
@@ -18,6 +18,7 @@
       <button data-view="plan">Plan</button>
       <button data-view="results">Timeline</button>
       <button data-view="compare">Compare</button>
+      <button data-view="leaderboard">Leaderboard</button>
       <button data-view="learn">Learn</button>
     </nav>
     <span class="model-badge"><i></i>Synthetic model</span>
@@ -48,6 +49,12 @@
         <article class="mode-card sandbox"><span class="mode-icon">∞</span><h3>Open sandbox</h3><p>Set value weights, policies, budgets, event timing and asset interventions. Save alternatives and compare consequences.</p><button class="secondary" id="sandboxCard">Configure sandbox</button></article>
       </div>
 
+      <article class="leaderboard-teaser">
+        <div><p class="eyebrow">Public challenge board</p><h2>How does your strategy compare?</h2><p>Complete the same constrained challenge, then publish a server-verified score using a public alias. No email address is collected.</p></div>
+        <div id="homeLeaders" class="mini-leaders"><span>Loading current leaders…</span></div>
+        <button class="secondary inverse" data-view="leaderboard">View leaderboard</button>
+      </article>
+
       <div id="challengePanel" class="panel hidden">
         <div class="section-head"><div><p class="eyebrow">Guided mode</p><h2>Select a board-level challenge</h2></div><button class="text-button" id="closeChallenges">Close</button></div>
         <div id="challengeCards" class="challenge-grid"></div>
@@ -62,6 +69,7 @@
 
     <section id="portfolio" class="view">
       <div class="page-head"><div><p class="eyebrow">The connected world</p><h1>Asset portfolio</h1><p>Estimated condition is visible. True synthetic condition is revealed by inspection and in the end-of-run debrief.</p></div><div class="filters"><select id="systemFilter"><option value="">All systems</option><option value="water">Water</option><option value="wastewater">Wastewater</option></select><input id="assetSearch" placeholder="Search assets" aria-label="Search assets"></div></div>
+      <div id="networkSummary" class="network-summary"></div>
       <div class="world-grid">
         <article class="map-card"><div class="map-key"><span><i class="asset-dot good"></i>lower estimated risk</span><span><i class="asset-dot watch"></i>watch</span><span><i class="asset-dot poor"></i>high</span></div><div id="assetMap" class="asset-map" aria-label="Simulated asset map"></div></article>
         <aside id="assetDetail" class="asset-detail"><div class="empty-state"><b>Select an asset</b><p>Choose a map point or portfolio row.</p></div></aside>
@@ -88,11 +96,12 @@
     <section id="results" class="view">
       <div id="noResults" class="empty-page"><span>↗</span><h1>No scenario results yet</h1><p>Configure a guided challenge or open sandbox strategy, then run the simulation.</p><button class="primary" data-view="plan">Open strategy room</button></div>
       <div id="resultsBody" class="hidden">
-        <div class="page-head"><div><p class="eyebrow">Operations log and debrief</p><h1 id="resultTitle">Scenario result</h1><p>Move through annual rounds to inspect decisions, shocks, failures and measurable consequences.</p></div><div class="result-actions"><button class="secondary" id="saveScenario">Save for comparison</button><button class="secondary" id="exportCsv">Export timeline CSV</button></div></div>
+        <div class="page-head"><div><p class="eyebrow">Operations log and debrief</p><h1 id="resultTitle">Scenario result</h1><p>Move through annual rounds to inspect decisions, shocks, dependencies, geographic impacts and measurable consequences.</p></div><div class="result-actions"><button class="primary hidden" id="publishScore">Publish score</button><button class="secondary" id="saveScenario">Save for comparison</button><button class="secondary" id="exportCsv">Export timeline CSV</button></div></div>
         <div id="scoreCards" class="score-cards"></div>
         <article class="timeline-card"><div class="timeline-top"><button id="prevYear" class="round">←</button><div><span>Annual round</span><strong id="timelineYear">—</strong></div><input id="timelineSlider" type="range" min="0" max="0" value="0"><button id="nextYear" class="round">→</button></div><div id="yearDetail" class="year-detail"></div></article>
         <div class="results-grid"><article class="panel"><div class="panel-title"><h2>Value trajectory</h2><span class="tag calculated">calculated</span></div><div id="trajectory"></div></article><article class="panel"><div class="panel-title"><h2>Requirements status</h2><span class="tag locked">statutory separated</span></div><div id="requirementResults"></div></article></div>
         <div class="results-grid"><article class="panel"><h2>Highest residual asset risks</h2><div id="finalAssets"></div></article><article class="panel"><h2>Guided objectives and debrief</h2><div id="debrief"></div></article></div>
+        <article class="panel"><div class="panel-title"><div><p class="eyebrow">Evidence-led development</p><h2>Asset management learning review</h2></div><span class="tag calculated">not certification</span></div><div id="learningReview" class="learning-review"></div></article>
       </div>
     </section>
 
@@ -102,9 +111,27 @@
       <div id="comparisonResult" class="panel"><div class="empty-state"><b>Save at least two scenarios</b><p>Run a scenario, save it, adjust the plan and run again.</p></div></div>
     </section>
 
+    <section id="leaderboard" class="view">
+      <div class="leaderboard-hero">
+        <div><p class="eyebrow">Public, comparable, privacy-conscious</p><h1>Challenge leaderboard</h1><p>Every published score comes from a completed guided run and a server-signed receipt. Rankings reward objectives, balanced value, resilience and stewardship—not spending alone.</p></div>
+        <div class="leaderboard-score"><span>Maximum</span><strong>1,000</strong><small>verified points</small></div>
+      </div>
+      <div class="leaderboard-toolbar"><label>Challenge<select id="leaderboardChallenge"></select></label><button class="secondary" id="refreshLeaderboard">Refresh</button><span id="leaderboardMode" class="tag"></span></div>
+      <article id="publishPanel" class="panel publish-panel hidden">
+        <div class="panel-title"><div><p class="eyebrow">Publish this run</p><h2 id="publishHeading">Add your score</h2></div><button class="text-button" id="closePublish">Close</button></div>
+        <p>Choose an alias you are comfortable displaying publicly. Do not enter your email address. Organisation is optional.</p>
+        <div class="publish-grid"><label>Public alias<input id="playerAlias" maxlength="30" placeholder="e.g. Network Navigator"></label><label>Organisation (optional)<input id="playerOrganisation" maxlength="50" placeholder="e.g. AtkinsRéalis"></label></div>
+        <label class="consent"><input id="publicConsent" type="checkbox"><span>I agree that this alias, optional organisation, score and completion time can appear on the public leaderboard.</span></label>
+        <button class="primary" id="submitScore">Publish verified score</button>
+      </article>
+      <article class="table-card leaderboard-table"><div class="table-head"><b id="leaderboardTitle">Current ranking</b><span id="leaderboardScoring"></span></div><div class="asset-table-wrap"><table><thead><tr><th>Rank</th><th>Player</th><th>Organisation</th><th>Score</th><th>Objectives</th><th>Value</th><th>Resilience</th><th>Completed</th></tr></thead><tbody id="leaderboardRows"></tbody></table></div><div id="leaderboardEmpty" class="empty-state hidden"><b>No published scores yet</b><p>Complete this guided challenge and be the first on the board.</p></div></article>
+      <div class="scoring-grid"><article class="panel"><h2>How scoring works</h2><ul><li><b>40% objectives:</b> achieve the stated board-level outcomes.</li><li><b>30% value:</b> protect balanced service, customer, environment, finance and compliance value.</li><li><b>15% resilience:</b> reduce failures, cascading effects, customer impact and deferred work.</li><li><b>15% stewardship:</b> protect environmental and statutory-proxy outcomes.</li></ul></article><article class="panel"><h2>Fair-play boundary</h2><p>Guided challenges cap budgets, tariff movement and programme size. Scores are signed by the server after simulation and a completed run can only be published once.</p><p class="privacy-note">Public records contain alias, optional organisation, challenge, score and completion time. No email address is requested or stored.</p></article></div>
+    </section>
+
     <section id="learn" class="view">
       <div class="page-head"><div><p class="eyebrow">IAM and ISO line of sight</p><h1>Why the game behaves this way</h1><p>Learning explanations connect organisational value to decisions, lifecycle delivery, information, risk and outcomes.</p></div></div>
       <div class="learning-grid"><article class="panel"><h2>Line of sight</h2><ol class="line-sight"><li><b>Stakeholder value</b><span>Service, customers, environment, finance and compliance.</span></li><li><b>Objectives and guardrails</b><span>Adjustable policies operate inside non-adjustable statutory proxies.</span></li><li><b>Information and uncertainty</b><span>Estimated condition improves through inspection.</span></li><li><b>Lifecycle decisions</b><span>Maintain, refurbish, replace or accept/defer risk.</span></li><li><b>Measured consequences</b><span>Failures, expenditure, bills, pollution, debt and value.</span></li></ol></article><article class="panel"><h2>Decision lessons</h2><div class="lesson"><b>Inspection is not repair</b><p>It reduces uncertainty and can change priorities, but does not remove underlying deterioration.</p></div><div class="lesson"><b>Lowest cost is not highest value</b><p>Deferred work can protect near-term cash while increasing failure, customer and environmental exposure.</p></div><div class="lesson"><b>Requirements are not all adjustable</b><p>Operating policies can be explored; statutory duties cannot be switched off by the player.</p></div><div class="lesson"><b>Optimisation needs judgement</b><p>The model makes trade-offs visible but does not produce a real-world optimal plan.</p></div></article></div>
+      <article class="panel case-study"><p class="eyebrow">Coded resource case study</p><h2>From static guidance to an inspectable decision laboratory</h2><div class="case-grid"><div><b>1 · Make the system visible</b><p>Code connects assets, dependencies, budgets, uncertainty, shocks and stakeholder outcomes in one reproducible model.</p></div><div><b>2 · Make judgement discussable</b><p>Teams can replay the same seed, compare strategies and use evidence—not hindsight—to explain trade-offs.</p></div><div><b>3 · Make learning measurable</b><p>Challenge objectives, a five-dimension learning review and the leaderboard turn a workshop into observable practice.</p></div><div><b>4 · Keep boundaries explicit</b><p>Source labels, synthetic data, locked statutory proxies and model limitations prevent the demonstrator being mistaken for a live digital twin.</p></div></div><p>Use the facilitator guide and case-study documentation supplied with the source to run team exercises, retrospectives and coded-resource demonstrations.</p></article>
       <article class="panel limitations"><h2>Model boundaries</h2><ul id="limitations"></ul></article>
     </section>
   </main>
@@ -113,4 +140,3 @@
   <script src="/app.js"></script>
 </body>
 </html>
-

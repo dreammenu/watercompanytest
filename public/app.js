@@ -2,6 +2,8 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const money = (v, d = 1) => `£${Number(v || 0).toFixed(d)}m`;
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
+const shortDate = (value) => new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(value));
 
 const state = {
   config: null,
@@ -11,7 +13,9 @@ const state = {
   request: null,
   result: null,
   timelineIndex: 0,
-  saved: JSON.parse(localStorage.getItem("sww-scenarios-v07") || "[]"),
+  saved: JSON.parse(localStorage.getItem("sww-scenarios-v08") || "[]"),
+  leaderboard: [],
+  leaderboardChallenge: "drought-2030",
 };
 
 const weightDefinitions = [
@@ -66,6 +70,7 @@ function show(view) {
   if (view === "plan") renderPlan();
   if (view === "results") renderResults();
   if (view === "compare") renderSaved();
+  if (view === "leaderboard") loadLeaderboard();
 }
 
 function selectMode(mode, challenge = null) {
@@ -75,6 +80,7 @@ function selectMode(mode, challenge = null) {
     state.request.challenge_id = challenge.id;
     state.request.name = challenge.name;
     state.request.horizon_years = challenge.horizon_years;
+    Object.assign(state.request.policies, challenge.policy_defaults || {});
     $("#modeLabel").textContent = "Guided challenge";
     $("#modeBrief").textContent = challenge.brief;
   } else {
@@ -89,9 +95,10 @@ function selectMode(mode, challenge = null) {
 function renderChallenges() {
   $("#challengeCards").innerHTML = state.config.challenges.map((challenge) => `
     <article class="challenge-card">
-      <span class="tag guided">guided · ${challenge.horizon_years} rounds</span>
+      <span class="tag guided">${challenge.difficulty || "Guided"} · ${challenge.horizon_years} rounds</span>
       <h3>${challenge.name}</h3><p>${challenge.brief}</p>
-      <ul>${challenge.objectives.map((item) => `<li>${item.label}</li>`).join("")}</ul>
+       <ul>${challenge.objectives.map((item) => `<li>${item.label}</li>`).join("")}</ul>
+       <small class="challenge-rules">Budget and tariff caps keep public scores comparable.</small>
       <button class="primary choose-challenge" data-id="${challenge.id}">Play challenge</button>
     </article>`).join("");
   $$(".choose-challenge").forEach((button) => button.onclick = () => {
@@ -121,6 +128,16 @@ function renderAssets() {
     <td>${money(estimatedRisk(asset), 2)}/y</td><td><button class="icon-button asset-open" aria-label="Open asset">→</button></td></tr>`).join("");
   $$("#assetRows tr").forEach((row) => row.onclick = () => selectAsset(row.dataset.id));
   renderMap(ranked);
+  renderNetworkSummary();
+}
+
+function renderNetworkSummary() {
+  const zones = state.config.zones || [];
+  $("#networkSummary").innerHTML = zones.map((zone) => {
+    const count = state.assets.filter((asset) => asset.zone_id === zone.id).length;
+    const dependencies = state.assets.filter((asset) => asset.zone_id === zone.id && asset.dependency_ids?.length).length;
+    return `<div><span>${esc(zone.name)}</span><b>${count} assets</b><small>${dependencies} connected dependencies</small></div>`;
+  }).join("");
 }
 
 function renderMap(assets) {
@@ -139,6 +156,7 @@ function selectAsset(id) {
   state.selectedAsset = asset;
   $("#assetDetail").innerHTML = `
     <span class="tag simulated">simulated</span><p class="eyebrow">${asset.asset_type_label} · ${asset.id}</p><h2>${asset.name}</h2>
+    <div class="network-path"><span>${esc(asset.zone_name)}</span><b>Network tier ${asset.network_tier}</b><small>${asset.dependency_ids?.length ? `Depends on ${asset.dependency_ids.join(", ")}` : "Upstream source asset"}</small></div>
     <div class="metric-grid"><div><span>Estimated condition</span><b>${asset.estimated_condition.toFixed(1)}/5</b></div>
     <div><span>Uncertainty</span><b>±${Math.round(asset.uncertainty * 100)}%</b></div><div><span>Failure probability</span><b>${(asset.failure_probability * 100).toFixed(1)}%</b></div>
     <div><span>Estimated annual risk</span><b>${money(estimatedRisk(asset), 2)}</b></div><div><span>Criticality</span><b>${asset.criticality}/5</b></div><div><span>Replacement</span><b>${money(asset.replacement_cost_m, 2)}</b></div></div>
@@ -164,7 +182,7 @@ function renderPlan() {
   const guided = state.request.mode === "guided";
   const challenge = guided ? state.config.challenges.find((item) => item.id === state.request.challenge_id) : null;
   $("#objectivePanel").classList.toggle("hidden", !challenge);
-  if (challenge) $("#objectivePanel").innerHTML = `<b>${challenge.name} objectives</b>${challenge.objectives.map((item) => `<span>◉ ${item.label}</span>`).join("")}`;
+  if (challenge) $("#objectivePanel").innerHTML = `<b>${challenge.name} objectives</b>${challenge.objectives.map((item) => `<span>◉ ${item.label}</span>`).join("")}<small>Fair-play limits: CAPEX ≤ £${challenge.rules.capex_max_m}m/y · maintenance ≤ £${challenge.rules.maintenance_max_m}m/y · tariff ≤ ${challenge.rules.tariff_max_pct}%/y · ${challenge.rules.intervention_max} planned actions.</small>`;
 
   $("#weightControls").innerHTML = weightDefinitions.map(([key, label]) => `<label>${label}<span><input class="weight-input" data-key="${key}" type="number" min="0" max="100" value="${state.request.value_weights[key]}"><i>%</i></span></label>`).join("");
   $$(".weight-input").forEach((input) => input.oninput = () => { state.request.value_weights[input.dataset.key] = +input.value; updateWeightTotal(); });
@@ -234,14 +252,16 @@ function renderResults() {
   const summary = state.result.summary;
   $("#resultTitle").textContent = state.result.scenario.name;
   const cards = [
+    ...(state.result.competitive.eligible ? [["Leaderboard", state.result.competitive.score, "competitive"]] : []),
     ["Value", summary.final_value_score, "score"], ["Service", summary.final_service_score, "score"],
     ["Customer", summary.final_customer_score, "score"], ["Environment", summary.final_environment_score, "score"],
     ["Compliance", summary.final_compliance_score, "score"], ["Total CAPEX", money(summary.total_capex_m), "money"],
   ];
-  $("#scoreCards").innerHTML = cards.map(([label, value, type]) => `<div class="score-card ${type}"><span>${label}</span><strong>${value}${type === "score" ? "" : ""}</strong><small>${type === "score" ? "out of 100" : "over horizon"}</small></div>`).join("");
+  $("#scoreCards").innerHTML = cards.map(([label, value, type]) => `<div class="score-card ${type}"><span>${label}</span><strong>${value}</strong><small>${type === "competitive" ? "out of 1,000" : type === "score" ? "out of 100" : "over horizon"}</small></div>`).join("");
+  $("#publishScore").classList.toggle("hidden", !state.result.competitive.eligible);
   $("#timelineSlider").max = state.result.timeline.length - 1;
   $("#timelineSlider").value = state.timelineIndex;
-  renderTimelineYear(); renderTrajectory(); renderDebrief();
+  renderTimelineYear(); renderTrajectory(); renderDebrief(); renderLearningReview();
 }
 
 function renderTimelineYear() {
@@ -250,8 +270,10 @@ function renderTimelineYear() {
   $("#timelineSlider").value = state.timelineIndex;
   const eventHtml = year.events.length ? year.events.map((event) => `<span class="event-chip">${event.replaceAll("_", " ")}</span>`).join("") : `<span class="quiet">No scripted shock</span>`;
   $("#yearDetail").innerHTML = `<div class="year-summary"><div><p class="eyebrow">Round ${year.step}</p><h2>${year.failures.length} failures · ${year.completed_interventions.length} completed · ${year.deferred_interventions.length} deferred</h2><div>${eventHtml}</div></div><div class="year-score"><span>Value</span><strong>${year.value_score}</strong></div></div>
-    <div class="year-kpis"><div><span>CAPEX</span><b>${money(year.capex_m)}</b></div><div><span>OPEX</span><b>${money(year.opex_m)}</b></div><div><span>Interruptions</span><b>${year.metrics.interruptions_minutes} min</b></div><div><span>Pollution</span><b>${year.metrics.pollution_incidents}</b></div><div><span>Leakage</span><b>${year.metrics.leakage_ml_day} Ml/d</b></div><div><span>Gearing</span><b>${year.metrics.gearing_pct}%</b></div></div>
-    <div class="round-columns"><div><h3>Operations log</h3>${[...year.completed_interventions.map((item) => `✓ ${item.action} · ${item.asset_name}`), ...year.deferred_interventions.map((item) => `↷ deferred ${item.action} · ${item.asset_name || item.asset_id}`)].map((line) => `<p>${line}</p>`).join("") || "<p>No planned intervention activity.</p>"}</div><div><h3>Failures and response</h3>${year.failures.slice(0, 8).map((item) => `<p><b>${item.asset_name}</b><small>${item.response.replaceAll("_", " ")} · ${money(item.repair_cost_m, 2)}</small></p>`).join("") || "<p>No stochastic failures this round.</p>"}</div></div>`;
+    <div class="environment-strip"><div><span>${year.environment_state.headline}</span><b>${year.environment_state.rainfall_index}</b><small>rainfall index</small></div><div><span>Temperature anomaly</span><b>+${year.environment_state.temperature_anomaly_c}°C</b><small>synthetic climate state</small></div><div><span>Catchment level</span><b>${year.environment_state.catchment_level_pct}%</b><small>synthetic storage context</small></div><div><span>Connected impact</span><b>${year.metrics.customers_affected.toLocaleString("en-GB")}</b><small>customers affected</small></div></div>
+    <div class="year-kpis"><div><span>CAPEX</span><b>${money(year.capex_m)}</b></div><div><span>OPEX</span><b>${money(year.opex_m)}</b></div><div><span>Interruptions</span><b>${year.metrics.interruptions_minutes} min</b></div><div><span>Water available</span><b>${year.metrics.water_availability_pct}%</b></div><div><span>Cascades</span><b>${year.metrics.cascade_failures}</b></div><div><span>Gearing</span><b>${year.metrics.gearing_pct}%</b></div></div>
+    <div class="zone-impact-grid">${year.zone_impacts.map((zone) => `<div class="zone-impact"><b>${esc(zone.zone_name)}</b><span>Water ${zone.water_availability_pct}% · wastewater ${zone.wastewater_capacity_pct}%</span><small>${zone.failed_assets} failures · ${zone.customers_at_risk.toLocaleString("en-GB")} customers at risk</small></div>`).join("")}</div>
+    <div class="round-columns"><div><h3>Operations log</h3>${[...year.completed_interventions.map((item) => `✓ ${item.action} · ${item.asset_name}`), ...year.deferred_interventions.map((item) => `↷ deferred ${item.action} · ${item.asset_name || item.asset_id}`)].map((line) => `<p>${line}</p>`).join("") || "<p>No planned intervention activity.</p>"}</div><div><h3>Failures and response</h3>${year.failures.slice(0, 8).map((item) => `<p><b>${item.cascade ? "↳ cascade · " : ""}${item.asset_name}</b><small>${item.zone_name} · ${item.response.replaceAll("_", " ")} · ${item.customers_affected.toLocaleString("en-GB")} customers</small></p>`).join("") || "<p>No stochastic failures this round.</p>"}</div></div>`;
   $("#requirementResults").innerHTML = year.requirements.map((item) => `<div class="requirement-row"><span><b>${item.name}</b><small>${item.kind} · ${item.adjustable ? "adjustable policy" : "non-adjustable proxy"}</small></span><strong class="${item.status}">${item.status}</strong><i>${item.value} / ${item.threshold}</i></div>`).join("");
 }
 
@@ -266,14 +288,19 @@ function renderTrajectory() {
 function renderDebrief() {
   const result = state.result;
   let html = result.objective_results.length ? `<div class="objective-results">${result.objective_results.map((item) => `<p class="${item.passed ? "pass" : "fail"}">${item.passed ? "✓" : "×"} ${item.label}<small>Actual: ${item.value}</small></p>`).join("")}</div>` : `<p>Open sandbox run: use comparison to test a changed policy or intervention portfolio against this baseline.</p>`;
-  html += `<h3>Decision prompts</h3><ul><li>Which spend prevented risk, and which only responded after failure?</li><li>Did inspections materially change the intervention programme?</li><li>Which customer or environmental consequence was displaced by a financial choice?</li><li>Were statutory proxies protected, or treated like adjustable policy?</li></ul><p class="privacy-note">No player name, email or identifiable record is collected.</p>`;
+  if (result.competitive.eligible) html += `<div class="verified-score"><span>Verified challenge score</span><strong>${result.competitive.score} / 1,000</strong><small>Objectives ${result.competitive.breakdown.objectives} · value ${result.competitive.breakdown.value} · resilience ${result.competitive.breakdown.resilience} · stewardship ${result.competitive.breakdown.stewardship}</small></div>`;
+  html += `<h3>Decision prompts</h3><ul><li>Which spend prevented risk, and which only responded after failure?</li><li>Where did an upstream dependency amplify customer or environmental impact?</li><li>Did inspections materially change the intervention programme?</li><li>Which customer or environmental consequence was displaced by a financial choice?</li><li>Were statutory proxies protected, or treated like adjustable policy?</li></ul><p class="privacy-note">Player identity is not collected during simulation. Publishing a score is optional and uses a public alias only.</p>`;
   $("#debrief").innerHTML = html;
+}
+
+function renderLearningReview() {
+  $("#learningReview").innerHTML = state.result.learning_review.map((item) => `<article><div class="learning-score" style="--score:${item.score}%"><strong>${item.score}</strong><span>${esc(item.label)}</span></div><p>${esc(item.evidence)}</p><small><b>Reflect:</b> ${esc(item.next_step)}</small></article>`).join("");
 }
 
 function saveScenario() {
   const entry = { request: structuredClone(state.request), summary: state.result.summary, savedAt: new Date().toISOString() };
   state.saved = [...state.saved.filter((item) => item.request.name !== entry.request.name), entry].slice(-4);
-  localStorage.setItem("sww-scenarios-v07", JSON.stringify(state.saved));
+  localStorage.setItem("sww-scenarios-v08", JSON.stringify(state.saved));
   toast("Scenario saved locally for comparison");
 }
 
@@ -284,7 +311,7 @@ function renderSaved() {
     return;
   }
   $("#savedScenarios").innerHTML = state.saved.map((item, index) => `<article class="saved-card"><label><input type="checkbox" class="compare-check" data-i="${index}" ${state.saved.length <= 4 ? "checked" : ""}><span></span></label><div><p class="eyebrow">${item.request.mode}</p><h3>${item.request.name}</h3><p>Value ${item.summary.final_value_score} · failures ${item.summary.total_failures} · CAPEX ${money(item.summary.total_capex_m)}</p></div><button class="remove-saved" data-i="${index}">×</button></article>`).join("") + `<button class="primary compare-button" id="runComparison">Compare selected futures</button>`;
-  $$(".remove-saved").forEach((button) => button.onclick = () => { state.saved.splice(+button.dataset.i, 1); localStorage.setItem("sww-scenarios-v07", JSON.stringify(state.saved)); renderSaved(); });
+  $$(".remove-saved").forEach((button) => button.onclick = () => { state.saved.splice(+button.dataset.i, 1); localStorage.setItem("sww-scenarios-v08", JSON.stringify(state.saved)); renderSaved(); });
   $("#runComparison").onclick = runComparison;
 }
 
@@ -305,11 +332,68 @@ function exportCsv() {
   const link = document.createElement("a"); link.href = URL.createObjectURL(blob); link.download = `${state.result.scenario.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-timeline.csv`; link.click(); URL.revokeObjectURL(link.href);
 }
 
+async function loadLeaderboard() {
+  if (!state.config) return;
+  const challengeId = $("#leaderboardChallenge").value || state.leaderboardChallenge;
+  state.leaderboardChallenge = challengeId;
+  try {
+    const board = await api(`/api/leaderboard?challenge_id=${encodeURIComponent(challengeId)}&limit=50`);
+    state.leaderboard = board.items;
+    $("#leaderboardTitle").textContent = `${board.challenge_name} ranking`;
+    $("#leaderboardScoring").textContent = board.scoring;
+    $("#leaderboardMode").textContent = board.status.production_ready ? "public board live" : "demo storage";
+    $("#leaderboardMode").className = `tag ${board.status.production_ready ? "calculated" : "warn"}`;
+    $("#leaderboardRows").innerHTML = board.items.map((item) => `<tr class="${item.rank <= 3 ? `podium podium-${item.rank}` : ""}"><td><b>${item.rank <= 3 ? ["🥇", "🥈", "🥉"][item.rank - 1] : `#${item.rank}`}</b></td><td><b>${esc(item.display_name)}</b></td><td>${esc(item.organisation || "—")}</td><td><strong>${item.score}</strong></td><td>${item.breakdown.objectives}</td><td>${item.breakdown.value}</td><td>${item.breakdown.resilience}</td><td>${shortDate(item.completed_at)}</td></tr>`).join("");
+    $("#leaderboardEmpty").classList.toggle("hidden", board.items.length > 0);
+    if (challengeId === "drought-2030") {
+      $("#homeLeaders").innerHTML = board.items.slice(0, 3).map((item) => `<div><b>#${item.rank} ${esc(item.display_name)}</b><strong>${item.score}</strong></div>`).join("") || `<span>No published scores yet — set the benchmark.</span>`;
+    }
+  } catch (error) {
+    $("#leaderboardRows").innerHTML = "";
+    $("#leaderboardEmpty").classList.remove("hidden");
+    $("#leaderboardEmpty").innerHTML = `<b>Leaderboard unavailable</b><p>${esc(error.message)}</p>`;
+  }
+}
+
+function openPublish() {
+  if (!state.result?.competitive?.eligible) return toast("Complete a guided challenge before publishing", true);
+  const challengeId = state.result.scenario.challenge_id;
+  state.leaderboardChallenge = challengeId;
+  $("#leaderboardChallenge").value = challengeId;
+  $("#publishHeading").textContent = `${state.result.scenario.name} · ${state.result.competitive.score} points`;
+  $("#publishPanel").classList.remove("hidden");
+  show("leaderboard");
+  $("#publishPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function submitScore() {
+  if (!state.result?.competitive?.receipt) return toast("No verified score receipt is available", true);
+  const button = $("#submitScore");
+  button.disabled = true; button.textContent = "Publishing…";
+  try {
+    const response = await api("/api/leaderboard/submit", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        display_name: $("#playerAlias").value,
+        organisation: $("#playerOrganisation").value,
+        public_consent: $("#publicConsent").checked,
+        receipt: state.result.competitive.receipt,
+      }),
+    });
+    toast(`Published at rank #${response.entry.rank}`);
+    $("#publishPanel").classList.add("hidden");
+    await loadLeaderboard();
+  } catch (error) { toast(`Could not publish: ${error.message}`, true); }
+  finally { button.disabled = false; button.textContent = "Publish verified score"; }
+}
+
 async function boot() {
   try {
     [state.config, state.assets] = await Promise.all([api("/api/config"), api("/api/assets").then((data) => data.items)]);
     state.request = defaultRequest();
-    renderChallenges(); renderAssets(); renderPlan(); renderSaved();
+    $("#leaderboardChallenge").innerHTML = state.config.challenges.map((item) => `<option value="${item.id}">${esc(item.name)} · ${esc(item.difficulty || "Guided")}</option>`).join("");
+    $("#leaderboardChallenge").value = state.leaderboardChallenge;
+    renderChallenges(); renderAssets(); renderPlan(); renderSaved(); loadLeaderboard();
     $("#limitations").innerHTML = state.config.model_limitations.map((item) => `<li>${item}</li>`).join("");
   } catch (error) {
     document.querySelector("main").innerHTML = `<article class="empty-page"><h1>Application could not start</h1><p>${error.message}</p></article>`;
@@ -317,14 +401,7 @@ async function boot() {
 }
 
 $$('[data-view]').forEach((button) => button.onclick = () => show(button.dataset.view));
-$("#guidedStart").onclick = $("#guidedCard").onclick = () => {
-  const panel = $("#challengePanel");
-  panel.classList.remove("hidden");
-  panel.scrollIntoView({
-    behavior: "smooth",
-    block: "start"
-  });
-};
+$("#guidedStart").onclick = $("#guidedCard").onclick = () => { const panel = $("#challengePanel"); panel.classList.remove("hidden"); panel.scrollIntoView({ behavior: "smooth", block: "start" }); };
 $("#closeChallenges").onclick = () => $("#challengePanel").classList.add("hidden");
 $("#sandboxStart").onclick = $("#sandboxCard").onclick = () => selectMode("sandbox");
 $("#systemFilter").onchange = renderAssets; $("#assetSearch").oninput = renderAssets;
@@ -334,7 +411,11 @@ $("#timelineSlider").oninput = () => { state.timelineIndex = +$("#timelineSlider
 $("#prevYear").onclick = () => { state.timelineIndex = clamp(state.timelineIndex - 1, 0, state.result.timeline.length - 1); renderTimelineYear(); };
 $("#nextYear").onclick = () => { state.timelineIndex = clamp(state.timelineIndex + 1, 0, state.result.timeline.length - 1); renderTimelineYear(); };
 $("#saveScenario").onclick = saveScenario; $("#exportCsv").onclick = exportCsv;
-$("#clearSaved").onclick = () => { state.saved = []; localStorage.removeItem("sww-scenarios-v07"); renderSaved(); };
+$("#publishScore").onclick = openPublish;
+$("#closePublish").onclick = () => $("#publishPanel").classList.add("hidden");
+$("#submitScore").onclick = submitScore;
+$("#leaderboardChallenge").onchange = loadLeaderboard;
+$("#refreshLeaderboard").onclick = loadLeaderboard;
+$("#clearSaved").onclick = () => { state.saved = []; localStorage.removeItem("sww-scenarios-v08"); renderSaved(); };
 
 boot();
-

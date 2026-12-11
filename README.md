@@ -1,8 +1,8 @@
-# South Weald Water — Connected Asset Simulator v0.7
+# South Weald Water — Connected Learning Simulator v0.8
 
 A game-like learning environment for exploring how a fictional integrated water and wastewater company creates value through asset-management decisions.
 
-## What v0.7 adds
+## What the simulator includes
 
 - 141 connected, ageing simulated assets across water and wastewater systems.
 - Estimated condition, uncertainty and inspection-led revelation of synthetic true condition.
@@ -16,6 +16,11 @@ A game-like learning environment for exploring how a fictional integrated water 
 - Non-adjustable statutory learning proxies separated from adjustable operating policies.
 - Annual operations log, requirements status, end-of-run debrief, local scenario saving, comparison and CSV export.
 - IAM/ISO line-of-sight learning explanations.
+- Five synthetic operating zones with functional upstream dependencies, cascading failures and geographic customer impacts.
+- Changing synthetic rainfall, temperature and catchment states, plus heatwave, cyber and supply-chain events.
+- Five guided challenges with fair-play limits and a server-verified score out of 1,000.
+- An opt-in public leaderboard using an alias and optional organisation only; no email address is collected.
+- A five-dimension learning review, facilitator guide and coded-resource case study.
 
 ## Important model boundary
 
@@ -23,17 +28,17 @@ This is a **synthetic decision simulator**, not a calibrated operational digital
 
 ## Privacy
 
-The application does not ask for or store names, email addresses or identifiable player records. Scenario comparison is stored only in the current browser's local storage. No colleague source code or player records are included.
+Simulation and local comparison do not require player identity. Public leaderboard publication is optional and stores a chosen public alias, optional organisation, challenge, score and completion time. It does not request or store email addresses. Players must actively consent before publication.
 
 ## Safe manual GitHub workflow
 
-Keep `main` unchanged until v0.7 passes review:
+Use a pull request and preview deployment before release:
 
 1. Open `https://github.dev/dreammenu/watercompanytest`.
 2. Open the Source Control branch menu.
 3. Create and switch to branch `develop` from the current `main`.
-4. Create or replace the files listed in `MANUAL_COPY_MANIFEST.md` using the supplied v0.7 source.
-5. Commit to `develop` with message `Build connected asset simulator v0.7`.
+4. Create or replace the files listed in `MANUAL_COPY_MANIFEST.md`.
+5. Commit with message `Build connected learning simulator v0.8`.
 6. In GitHub, open a pull request from `develop` to `main` but **do not merge yet**.
 7. Use Vercel's branch preview for `develop` and complete the verification checklist below.
 8. Merge only after the preview passes.
@@ -54,13 +59,13 @@ Open `http://localhost:8000`.
 ```bash
 PYTHONPATH=backend pytest -q backend/tests
 node --check public/app.js
-python -c "from api.index import app; assert app.version == '0.7.0'"
+python -c "from api.index import app; assert app.version == '0.8.0'"
 ```
 
 ## Preview verification
 
 - `/` loads the polished game interface.
-- `/api/health` reports version `0.7.0`.
+- `/api/health` reports version `0.8.0`.
 - `/api/assets` reports 141 assets and does not expose initial true condition.
 - Guided mode can run `Drought 2030` and produces three objective results.
 - Sandbox policies, weights, events and interventions affect the timeline.
@@ -69,4 +74,23 @@ python -c "from api.index import app; assert app.version == '0.7.0'"
 - Re-running the same seed produces the same results.
 - At least two saved scenarios can be compared.
 - Timeline CSV export downloads without sending personal data.
+- Guided challenge results contain a signed score receipt and can be published once.
+- `/api/leaderboard` ranks server-verified challenge scores and never returns an email field.
 
+## Public leaderboard deployment
+
+The app runs locally with clearly labelled in-memory demo storage. For a durable public board, configure an Upstash Redis/Vercel KV-compatible REST store and a signing secret:
+
+```text
+KV_REST_API_URL=https://...
+KV_REST_API_TOKEN=...
+LEADERBOARD_SIGNING_SECRET=<at least 32 random characters>
+```
+
+The alternative `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` names are also supported. Never expose these variables to browser JavaScript. See `docs/LEADERBOARD_DEPLOYMENT.md` for setup, privacy and operations.
+
+## Training use
+
+- `docs/FACILITATOR_GUIDE.md` provides a 60–90 minute team exercise.
+- `docs/CODED_RESOURCE_CASE_STUDY.md` explains the working-practice case study, architecture, evidence and limitations.
+- The in-app Learn view connects stakeholder value, information, risk, lifecycle choices and measured outcomes. It supports learning; it is not an ISO 55001 assessment or certification tool.

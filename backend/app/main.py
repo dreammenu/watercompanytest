@@ -6,14 +6,15 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
+from .leaderboard import LeaderboardSubmission, STORE, leaderboard_status, publish_submission
 from .models import ComparisonRequest, SimulationRequest
-from .seed import ASSETS, CHALLENGES, COMPANY, EVENT_CATALOG, MODEL_LIMITATIONS, REQUIREMENTS
+from .seed import ASSETS, CHALLENGES, COMPANY, EVENT_CATALOG, MODEL_LIMITATIONS, REQUIREMENTS, ZONES
 from .simulator import compare, simulate
 
 
 app = FastAPI(
     title="South Weald Water Simulator API",
-    version="0.7.0",
+    version="0.8.0",
     description="Synthetic water-company asset-management learning simulator; not a calibrated operational digital twin.",
 )
 app.add_middleware(
@@ -28,7 +29,7 @@ app.add_middleware(
 def health():
     return {
         "status": "ok",
-        "version": "0.7.0",
+        "version": "0.8.0",
         "time": datetime.now(timezone.utc).isoformat(),
         "model_status": COMPANY["model_status"],
     }
@@ -43,6 +44,8 @@ def config():
         "requirements": REQUIREMENTS,
         "model_limitations": MODEL_LIMITATIONS,
         "asset_count": len(ASSETS),
+        "zones": ZONES,
+        "leaderboard": leaderboard_status(),
     }
 
 
@@ -73,7 +76,11 @@ def asset(asset_id: str):
     found = next((item for item in ASSETS if item["id"] == asset_id), None)
     if not found:
         raise HTTPException(status_code=404, detail="Asset not found")
-    return found
+    return {
+        **{key: value for key, value in found.items() if key != "condition"},
+        "condition_revealed": False,
+        "condition_note": "Inspect during a run to reveal synthetic true condition in the debrief.",
+    }
 
 
 @app.post("/api/simulate")
@@ -92,6 +99,31 @@ def compare_scenarios(request: ComparisonRequest):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.get("/api/leaderboard")
+def leaderboard(
+    challenge_id: str = Query(default="drought-2030"),
+    limit: int = Query(default=25, ge=1, le=100),
+):
+    challenge = next((item for item in CHALLENGES if item["id"] == challenge_id), None)
+    if not challenge:
+        raise HTTPException(status_code=404, detail="Challenge not found")
+    return {
+        "challenge_id": challenge_id,
+        "challenge_name": challenge["name"],
+        "items": STORE.list(challenge_id, limit),
+        "status": leaderboard_status(),
+        "scoring": "Server-verified score out of 1,000: objectives 40%, value 30%, resilience 15%, stewardship 15%, less statutory-proxy penalties.",
+    }
+
+
+@app.post("/api/leaderboard/submit")
+def submit_score(submission: LeaderboardSubmission):
+    try:
+        return publish_submission(submission)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.get("/api/environment/stations")
 async def environment_stations(
     lat: float = Query(51.05),
@@ -100,7 +132,7 @@ async def environment_stations(
 ):
     url = "https://environment.data.gov.uk/flood-monitoring/id/stations"
     try:
-        async with httpx.AsyncClient(timeout=9, headers={"User-Agent": "South-Weald-Water-Simulator/0.7"}) as client:
+        async with httpx.AsyncClient(timeout=9, headers={"User-Agent": "South-Weald-Water-Simulator/0.8"}) as client:
             response = await client.get(url, params={"lat": lat, "long": long, "dist": dist})
             response.raise_for_status()
             raw = response.json().get("items", [])
@@ -133,4 +165,3 @@ if static_dir.exists():
         if target.is_file():
             return FileResponse(target)
         return FileResponse(static_dir / "index.html")
-

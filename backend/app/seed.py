@@ -14,16 +14,24 @@ COMPANY = {
 }
 
 ASSET_TYPES = {
-    "reservoir": {"label": "Reservoir", "count": 5, "life": 100, "cost": 95.0, "criticality": 5, "system": "water"},
-    "water_treatment": {"label": "Water treatment works", "count": 8, "life": 60, "cost": 48.0, "criticality": 5, "system": "water"},
-    "wastewater_treatment": {"label": "Wastewater treatment works", "count": 10, "life": 55, "cost": 42.0, "criticality": 5, "system": "wastewater"},
-    "water_pumping": {"label": "Water pumping station", "count": 18, "life": 35, "cost": 4.8, "criticality": 4, "system": "water"},
-    "wastewater_pumping": {"label": "Wastewater pumping station", "count": 20, "life": 30, "cost": 3.9, "criticality": 4, "system": "wastewater"},
-    "service_reservoir": {"label": "Service reservoir", "count": 12, "life": 70, "cost": 12.5, "criticality": 4, "system": "water"},
-    "water_main": {"label": "Water main segment", "count": 28, "life": 80, "cost": 1.25, "criticality": 3, "system": "water"},
-    "sewer": {"label": "Sewer segment", "count": 28, "life": 90, "cost": 1.45, "criticality": 3, "system": "wastewater"},
-    "storm_overflow": {"label": "Storm overflow", "count": 12, "life": 45, "cost": 2.2, "criticality": 5, "system": "wastewater"},
+    "reservoir": {"label": "Reservoir", "count": 5, "life": 100, "cost": 95.0, "criticality": 5, "system": "water", "tier": 1},
+    "water_treatment": {"label": "Water treatment works", "count": 8, "life": 60, "cost": 48.0, "criticality": 5, "system": "water", "tier": 2},
+    "wastewater_treatment": {"label": "Wastewater treatment works", "count": 10, "life": 55, "cost": 42.0, "criticality": 5, "system": "wastewater", "tier": 3},
+    "water_pumping": {"label": "Water pumping station", "count": 18, "life": 35, "cost": 4.8, "criticality": 4, "system": "water", "tier": 3},
+    "wastewater_pumping": {"label": "Wastewater pumping station", "count": 20, "life": 30, "cost": 3.9, "criticality": 4, "system": "wastewater", "tier": 2},
+    "service_reservoir": {"label": "Service reservoir", "count": 12, "life": 70, "cost": 12.5, "criticality": 4, "system": "water", "tier": 4},
+    "water_main": {"label": "Water main segment", "count": 28, "life": 80, "cost": 1.25, "criticality": 3, "system": "water", "tier": 5},
+    "sewer": {"label": "Sewer segment", "count": 28, "life": 90, "cost": 1.45, "criticality": 3, "system": "wastewater", "tier": 1},
+    "storm_overflow": {"label": "Storm overflow", "count": 12, "life": 45, "cost": 2.2, "criticality": 5, "system": "wastewater", "tier": 2},
 }
+
+ZONES = [
+    {"id": "north-downs", "name": "North Downs", "population_share": 0.20, "x": 0.55, "y": 51.28},
+    {"id": "weald", "name": "High Weald", "population_share": 0.17, "x": 0.32, "y": 51.06},
+    {"id": "medway", "name": "Medway", "population_share": 0.25, "x": 0.62, "y": 51.18},
+    {"id": "coastal-east", "name": "Coastal East", "population_share": 0.19, "x": 1.08, "y": 51.02},
+    {"id": "coastal-south", "name": "Coastal South", "population_share": 0.19, "x": 0.68, "y": 50.86},
+]
 
 PLACES = [
     "Ashford", "Battle", "Bexhill", "Canterbury", "Cranbrook", "Crowborough", "Dover",
@@ -50,6 +58,7 @@ def make_assets() -> list[dict]:
             consequence = replacement * (0.22 + spec["criticality"] * 0.18) * rng.uniform(0.85, 1.2)
             pof = base_probability(age, design_life, condition)
             estimated_condition = min(5.0, max(1.0, condition + rng.uniform(-0.65, 0.65)))
+            zone = ZONES[(index - 1) % len(ZONES)]
             assets.append({
                 "id": f"SWW-{index:04d}",
                 "name": f"{PLACES[index % len(PLACES)]} {spec['label']} {index:02d}",
@@ -61,16 +70,42 @@ def make_assets() -> list[dict]:
                 "condition": round(condition, 2),
                 "estimated_condition": round(estimated_condition, 2),
                 "criticality": spec["criticality"],
+                "network_tier": spec["tier"],
+                "zone_id": zone["id"],
+                "zone_name": zone["name"],
+                "customer_connections": round(505_000 * zone["population_share"] / max(spec["count"] / len(ZONES), 1)),
+                "dependency_ids": [],
                 "replacement_cost_m": round(replacement, 3),
                 "base_opex_m": round(replacement * rng.uniform(0.012, 0.045), 3),
                 "consequence_cost_m": round(consequence, 3),
                 "failure_probability": round(pof, 4),
                 "uncertainty": round(rng.uniform(0.08, 0.32), 2),
-                "x": round(rng.uniform(-0.08, 1.35), 5),
-                "y": round(rng.uniform(50.79, 51.42), 5),
+                "x": round(zone["x"] + rng.uniform(-0.11, 0.11), 5),
+                "y": round(zone["y"] + rng.uniform(-0.07, 0.07), 5),
                 "source_type": "simulated",
             })
             index += 1
+    # Connect each asset to the nearest logical upstream tier in its operating
+    # zone. These are synthetic functional dependencies, not a GIS hydraulic model.
+    for asset in assets:
+        if asset["system"] == "water":
+            upstream_type = {
+                "water_treatment": "reservoir", "water_pumping": "water_treatment",
+                "service_reservoir": "water_pumping", "water_main": "service_reservoir",
+            }.get(asset["asset_type"])
+        else:
+            upstream_type = {
+                "wastewater_pumping": "sewer", "storm_overflow": "sewer",
+                "wastewater_treatment": "wastewater_pumping",
+            }.get(asset["asset_type"])
+        if upstream_type:
+            candidates = [
+                item for item in assets
+                if item["asset_type"] == upstream_type and item["zone_id"] == asset["zone_id"]
+            ] or [item for item in assets if item["asset_type"] == upstream_type]
+            if candidates:
+                upstream = min(candidates, key=lambda item: abs(item["x"] - asset["x"]) + abs(item["y"] - asset["y"]))
+                asset["dependency_ids"] = [upstream["id"]]
     return assets
 
 
@@ -105,6 +140,9 @@ EVENT_CATALOG = [
     {"id": "energy_shock", "name": "Energy price shock", "effect": "Raises operating expenditure, especially treatment and pumping."},
     {"id": "major_failure", "name": "Critical asset failure", "effect": "Forces one critical asset failure in the selected year."},
     {"id": "financial_shock", "name": "Financing shock", "effect": "Raises interest and constrains financial headroom."},
+    {"id": "heatwave", "name": "Heatwave and peak demand", "effect": "Raises demand, water temperatures and treatment and pumping stress."},
+    {"id": "cyber_outage", "name": "Operational technology outage", "effect": "Temporarily reduces visibility and availability at pumping and treatment assets."},
+    {"id": "supply_chain", "name": "Supply-chain disruption", "effect": "Inflates major intervention costs and makes difficult deferral choices more likely."},
 ]
 
 CHALLENGES = [
@@ -113,6 +151,9 @@ CHALLENGES = [
         "name": "Drought 2030",
         "brief": "Maintain supply and affordability through a severe drought while protecting statutory proxies.",
         "horizon_years": 6,
+        "difficulty": "Intermediate",
+        "rules": {"capex_max_m": 105, "maintenance_max_m": 45, "tariff_max_pct": 2.0, "intervention_max": 18},
+        "policy_defaults": {"annual_capex_budget_m": 95, "annual_maintenance_budget_m": 38, "compliance_budget_m": 14, "resilience_budget_pct": 18, "inspection_coverage_pct": 24, "demand_management_pct": 8},
         "events": [{"event_type": "drought", "year": 3, "severity": 1.4}],
         "objectives": [
             {"metric": "interruptions_minutes", "operator": "<=", "target": 18, "label": "Supply interruptions ≤ 18 minutes"},
@@ -125,6 +166,9 @@ CHALLENGES = [
         "name": "River Recovery",
         "brief": "Reduce pollution and wastewater failures during a flood-prone regulatory period.",
         "horizon_years": 8,
+        "difficulty": "Advanced",
+        "rules": {"capex_max_m": 110, "maintenance_max_m": 48, "tariff_max_pct": 1.5, "intervention_max": 20},
+        "policy_defaults": {"annual_capex_budget_m": 100, "annual_maintenance_budget_m": 42, "compliance_budget_m": 18, "resilience_budget_pct": 20, "inspection_coverage_pct": 25, "environmental_priority_pct": 60},
         "events": [{"event_type": "flood", "year": 2, "severity": 1.25}, {"event_type": "flood", "year": 6, "severity": 1.5}],
         "objectives": [
             {"metric": "pollution_incidents", "operator": "<=", "target": 5, "label": "Pollution incidents ≤ 5"},
@@ -137,11 +181,49 @@ CHALLENGES = [
         "name": "Finance Squeeze",
         "brief": "Protect service and compliance while capital and financing pressures intensify.",
         "horizon_years": 7,
+        "difficulty": "Advanced",
+        "rules": {"capex_max_m": 78, "maintenance_max_m": 32, "tariff_max_pct": 1.0, "intervention_max": 14},
+        "policy_defaults": {"annual_capex_budget_m": 72, "annual_maintenance_budget_m": 29, "compliance_budget_m": 12, "resilience_budget_pct": 10, "inspection_coverage_pct": 16},
         "events": [{"event_type": "energy_shock", "year": 2, "severity": 1.3}, {"event_type": "financial_shock", "year": 4, "severity": 1.4}],
         "objectives": [
             {"metric": "gearing_pct", "operator": "<=", "target": 75, "label": "Gearing ≤ 75%"},
             {"metric": "service_score", "operator": ">=", "target": 70, "label": "Service score ≥ 70"},
             {"metric": "deferred_interventions", "operator": "<=", "target": 4, "label": "Deferred interventions ≤ 4"},
+        ],
+    },
+    {
+        "id": "cascade-at-medway",
+        "name": "Cascade at Medway",
+        "brief": "Protect connected services when a critical upstream failure propagates through the Medway zone.",
+        "horizon_years": 6,
+        "difficulty": "Expert",
+        "rules": {"capex_max_m": 92, "maintenance_max_m": 40, "tariff_max_pct": 1.5, "intervention_max": 16},
+        "policy_defaults": {"annual_capex_budget_m": 88, "annual_maintenance_budget_m": 36, "compliance_budget_m": 15, "resilience_budget_pct": 24, "inspection_coverage_pct": 30},
+        "events": [{"event_type": "cyber_outage", "year": 2, "severity": 1.1}, {"event_type": "major_failure", "year": 3, "severity": 1.4}],
+        "objectives": [
+            {"metric": "customers_affected", "operator": "<=", "target": 70000, "label": "Customers affected ≤ 70,000"},
+            {"metric": "cascade_failures", "operator": "<=", "target": 2, "label": "Cascading failures ≤ 2"},
+            {"metric": "service_score", "operator": ">=", "target": 72, "label": "Service score ≥ 72"},
+        ],
+    },
+    {
+        "id": "climate-whiplash",
+        "name": "Climate Whiplash",
+        "brief": "Navigate drought, heat and flooding while balancing adaptive capacity, affordability and river outcomes.",
+        "horizon_years": 9,
+        "difficulty": "Expert",
+        "rules": {"capex_max_m": 115, "maintenance_max_m": 46, "tariff_max_pct": 1.75, "intervention_max": 22},
+        "policy_defaults": {"annual_capex_budget_m": 108, "annual_maintenance_budget_m": 42, "compliance_budget_m": 17, "resilience_budget_pct": 28, "inspection_coverage_pct": 28, "demand_management_pct": 10},
+        "events": [
+            {"event_type": "drought", "year": 2, "severity": 1.25},
+            {"event_type": "heatwave", "year": 3, "severity": 1.35},
+            {"event_type": "flood", "year": 6, "severity": 1.45},
+            {"event_type": "supply_chain", "year": 7, "severity": 1.1},
+        ],
+        "objectives": [
+            {"metric": "environment_score", "operator": ">=", "target": 72, "label": "Environment score ≥ 72"},
+            {"metric": "water_availability_pct", "operator": ">=", "target": 94, "label": "Water availability ≥ 94%"},
+            {"metric": "bill_to_income_pct", "operator": "<=", "target": 2.5, "label": "Bill-to-income ≤ 2.5%"},
         ],
     },
 ]
@@ -153,4 +235,3 @@ MODEL_LIMITATIONS = [
     "Real Environment Agency feeds, when available, provide context only and do not calibrate asset state.",
     "Results support learning and option comparison, not operational, regulatory or investment decisions.",
 ]
-

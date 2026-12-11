@@ -33,14 +33,17 @@ def sandbox_payload(name="A", seed=42):
 def test_health_config_and_assets():
     assert client.get("/").status_code == 200
     health = client.get("/api/health").json()
-    assert health["version"] == "0.7.0"
+    assert health["version"] == "0.8.0"
     config = client.get("/api/config").json()
     assert config["asset_count"] == 141
-    assert len(config["challenges"]) == 3
+    assert len(config["challenges"]) == 5
+    assert len(config["zones"]) == 5
+    assert "leaderboard" in config
     assets = client.get("/api/assets").json()
     assert assets["count"] == 141
     assert "condition" not in assets["items"][0]
     assert "estimated_condition" in assets["items"][0]
+    assert any(item["dependency_ids"] for item in assets["items"])
 
 
 def test_sandbox_is_deterministic_and_connected():
@@ -75,6 +78,11 @@ def test_guided_mode_and_objectives():
     assert len(body["objective_results"]) == 3
     assert "drought" in body["timeline"][2]["events"]
     assert body["summary"]["challenge_score"] is not None
+    assert body["competitive"]["eligible"] is True
+    assert 0 <= body["competitive"]["score"] <= 1000
+    assert body["competitive"]["receipt"]
+    assert len(body["learning_review"]) == 5
+    assert all("zone_impacts" in year and "environment_state" in year for year in body["timeline"])
 
 
 def test_scenario_comparison():
@@ -87,3 +95,41 @@ def test_scenario_comparison():
     assert len(body["items"]) == 2
     assert body["winner"] in {"Maintain", "Replace"}
 
+
+def test_guided_fair_play_limits():
+    payload = sandbox_payload("Too much budget")
+    payload.update({"mode": "guided", "challenge_id": "finance-squeeze", "horizon_years": 7})
+    payload["policies"]["annual_capex_budget_m"] = 200
+    result = client.post("/api/simulate", json=payload)
+    assert result.status_code == 422
+    assert "CAPEX limit" in result.text
+
+
+def test_verified_leaderboard_submission_has_no_email_field():
+    payload = sandbox_payload("Public challenge", 777)
+    payload.update({"mode": "guided", "challenge_id": "drought-2030", "horizon_years": 6})
+    run = client.post("/api/simulate", json=payload)
+    assert run.status_code == 200
+    receipt = run.json()["competitive"]["receipt"]
+    published = client.post("/api/leaderboard/submit", json={
+        "display_name": "Network Navigator",
+        "organisation": "Training Team",
+        "receipt": receipt,
+        "public_consent": True,
+    })
+    assert published.status_code == 200
+    assert published.json()["entry"]["rank"] >= 1
+    board = client.get("/api/leaderboard", params={"challenge_id": "drought-2030"})
+    assert board.status_code == 200
+    assert any(item["display_name"] == "Network Navigator" for item in board.json()["items"])
+    assert all("email" not in item for item in board.json()["items"])
+
+
+def test_public_alias_rejects_email_addresses():
+    payload = sandbox_payload("Private challenge", 778)
+    payload.update({"mode": "guided", "challenge_id": "drought-2030", "horizon_years": 6})
+    receipt = client.post("/api/simulate", json=payload).json()["competitive"]["receipt"]
+    result = client.post("/api/leaderboard/submit", json={
+        "display_name": "person@example.com", "organisation": "", "receipt": receipt, "public_consent": True,
+    })
+    assert result.status_code == 422
