@@ -4,7 +4,7 @@ import json
 import sys
 
 BUNDLE = Path(
-    "South_Weald_Water_v0.7_FINAL_COPY_PASTE_SOURCE.md"
+    "South_Weald_Water_v0.8_FINAL_COPY_PASTE_SOURCE.md"
 )
 
 REQUIRED = {
